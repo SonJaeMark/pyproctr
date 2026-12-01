@@ -17,7 +17,7 @@ def _gateway_url(path: str) -> str:
     return f"{base}{clean_path}"
 
 
-def _parse_json_safe(resp: requests.Response) -> dict:
+def _parse_json_safe(resp: requests.Response, expect: type = dict):
     raw = resp.content
     if not raw or not raw.strip():
         raise GatewayError(
@@ -46,12 +46,12 @@ def _parse_json_safe(resp: requests.Response) -> dict:
             status_code=resp.status_code or 502,
         ) from exc
 
-    if not isinstance(data, dict):
+    if not isinstance(data, expect):
         raise GatewayError(
-            "Unexpected response format from authentication gateway.",
+            "Unexpected response format from the gateway.",
             status_code=502,
         )
-    return data  # <-- this line is the one that's probably missing
+    return data
 
 
 def login_student(email: str, password: str) -> dict:
@@ -147,3 +147,30 @@ def logout_session(access_token: str, refresh_token: str | None) -> bool:
     except requests.RequestException:
         return False
     return resp.status_code == 204
+
+
+def list_exams(access_token: str) -> tuple[int, list | None]:
+    """GET /api/v1/exam with the student's own bearer token.
+
+    Documented response: a JSON array of
+    {examId, title, duration, startTime, endTime}.
+
+    NOTE: the API contract does not say the list is filtered to the caller's
+    assignments. The view must not treat this as "assigned exams" until the
+    Exam Service team confirms that (see EXAM_LIST_IS_SERVER_FILTERED).
+    """
+    try:
+        resp = requests.get(
+            _gateway_url("/api/v1/exam"),
+            headers={
+                "Authorization": f"Bearer {access_token}",
+                "Accept": "application/json",
+            },
+            timeout=settings.API_GATEWAY_TIMEOUT,
+        )
+    except requests.RequestException as exc:
+        raise GatewayError("Unable to load examinations from the gateway.") from exc
+
+    if resp.status_code == 200:
+        return 200, _parse_json_safe(resp, expect=list)
+    return resp.status_code, None
