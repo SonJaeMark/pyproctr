@@ -31,6 +31,45 @@
       cursor: pointer;
     }
     .logout-btn:hover { background: #b91c1c; }
+    main {
+      max-width: 880px;
+      margin: 1.5rem auto;
+      padding: 0 1.5rem;
+    }
+    h1 { margin: 0 0 0.25rem; font-size: 1.5rem; }
+    .welcome { margin: 0 0 1.5rem; color: #555; font-size: 0.95rem; }
+    .exam-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.75rem; }
+    .exam {
+      background: #ffffff;
+      border-radius: 10px;
+      box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08);
+      padding: 1rem 1.25rem;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 1rem;
+    }
+    .exam h2 { margin: 0 0 0.25rem; font-size: 1.05rem; }
+    .exam .meta { margin: 0; color: #555; font-size: 0.85rem; }
+    .badge {
+      flex-shrink: 0;
+      padding: 0.25rem 0.65rem;
+      border-radius: 999px;
+      font-size: 0.8rem;
+      font-weight: 600;
+    }
+    .badge-open { background: #dcfce7; color: #166534; }
+    .badge-upcoming { background: #dbeafe; color: #1e40af; }
+    .badge-closed { background: #e5e7eb; color: #374151; }
+    .badge-unknown { background: #e5e7eb; color: #374151; }
+    .notice {
+      background: #ffffff;
+      border-radius: 10px;
+      box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08);
+      padding: 1.25rem;
+      color: #374151;
+    }
+    .notice.pending { border-left: 4px solid #f59e0b; }
     .error {
       margin: 1rem 1.5rem;
       padding: 0.6rem 0.75rem;
@@ -54,6 +93,43 @@
     <div class="error">{{ gateway_error }}</div>
   {% endif %}
 
-  <!-- Landing content goes here -->
+  <main>
+    {% if profile %}
+      <h1>Assigned Examinations</h1>
+      <p class="welcome">Signed in as {{ profile.fullName|default:profile.email }}.</p>
+
+      {% if exams_pending_filter %}
+        <div class="notice pending">
+          Your assigned examinations will appear here once the Exam Service
+          confirms that exam lists are limited to each student's own assignments.
+        </div>
+      {% elif exams_error %}
+        <div class="error" style="margin: 0;">{{ exams_error }}</div>
+      {% elif exams %}
+        <ul class="exam-list">
+          {% for exam in exams %}
+            <li class="exam">
+              <div>
+                <h2>{{ exam.title }}</h2>
+                <p class="meta">
+                  {% if exam.duration %}{{ exam.duration }} minutes{% endif %}
+                  {% if exam.start %}&middot; Opens {{ exam.start|date:"M j, Y H:i" }} UTC{% endif %}
+                  {% if exam.end %}&middot; Closes {{ exam.end|date:"M j, Y H:i" }} UTC{% endif %}
+                </p>
+              </div>
+              <span class="badge badge-{{ exam.availability }}">
+                {% if exam.availability == "open" %}Open
+                {% elif exam.availability == "upcoming" %}Not yet open
+                {% elif exam.availability == "closed" %}Closed
+                {% else %}Status unknown{% endif %}
+              </span>
+            </li>
+          {% endfor %}
+        </ul>
+      {% else %}
+        <div class="notice">No assigned examinations available.</div>
+      {% endif %}
+    {% endif %}
+  </main>
 </body>
 </html>

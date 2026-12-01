@@ -1,11 +1,15 @@
+from django.conf import settings
 from django.http import JsonResponse
 from django.shortcuts import redirect, render
+from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 from django.views.decorators.http import require_POST
 
 
 from .gateway_client import (
     GatewayError,
     get_current_user,
+    list_exams,
     login_student,
     logout_session,
     refresh_access_token,
@@ -86,8 +90,79 @@ def landing_page(request):
         request.session.flush()
         return redirect("student:login_page")
 
-    # Landing page remains intentionally blank for now while verified via gateway
-    return render(request, "student/landing.html", {"profile": profile})
+    # The portal is student-only. Anything else is rejected, not shown a list.
+    if (profile or {}).get("role") != "STUDENT":
+        request.session.flush()
+        return render(
+            request,
+            "student/login.html",
+            {"error": "This portal is for student accounts only."},
+        )
+
+    context = {
+        "profile": profile,
+        "exams": [],
+        "exams_pending_filter": False,
+        "exams_error": None,
+    }
+
+    # GET /api/v1/exam is not documented as filtered to the caller. Until the
+    # Exam Service team confirms it, do not display (or fetch) the list: showing
+    # every exam would break "only my assigned exams".
+    if not settings.EXAM_LIST_IS_SERVER_FILTERED:
+        context["exams_pending_filter"] = True
+        return render(request, "student/landing.html", context)
+
+    try:
+        exams_status, exams = list_exams(access_token)
+    except GatewayError as exc:
+        context["exams_error"] = str(exc)
+        return render(request, "student/landing.html", context)
+
+    if exams_status == 401:
+        request.session.flush()
+        return redirect("student:login_page")
+    if exams_status != 200 or exams is None:
+        context["exams_error"] = (
+            f"Could not load your examinations (HTTP {exams_status}). Please try again."
+        )
+        return render(request, "student/landing.html", context)
+
+    context["exams"] = _prepare_exams(exams)
+    return render(request, "student/landing.html", context)
+
+
+def _prepare_exams(raw_exams: list) -> list[dict]:
+    """Shape API records for display. Display-only: this never decides who an
+    exam is assigned to, and skips records that are not usable objects."""
+    now = timezone.now()
+    prepared = []
+    for item in raw_exams:
+        if not isinstance(item, dict) or not item.get("examId"):
+            continue
+        start = parse_datetime(item.get("startTime") or "")
+        end = parse_datetime(item.get("endTime") or "")
+        if start and now < start:
+            availability = "upcoming"
+        elif end and now > end:
+            availability = "closed"
+        elif start or end:
+            availability = "open"
+        else:
+            availability = "unknown"
+        prepared.append(
+            {
+                "exam_id": item["examId"],
+                "title": item.get("title") or "Untitled examination",
+                "duration": item.get("duration"),
+                "start": start,
+                "end": end,
+                "availability": availability,
+            }
+        )
+    prepared.sort(key=lambda e: (e["start"] is None, e["start"]))
+    return prepared
+
 
 @require_POST
 def logout_view(request):
