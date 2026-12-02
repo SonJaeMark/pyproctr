@@ -1,0 +1,15 @@
+{% extends "student/base.html" %}
+{% block title %}Examination Submitted · PyProctor{% endblock %}
+{% block extra_css %}
+    .done { text-align: center; padding: 2.5rem 1.25rem; max-width: 520px; margin: 2rem auto 0; }
+    .done .check { width: 56px; height: 56px; border-radius: 50%; background: var(--ok-bg); color: var(--ok-ink); display: inline-flex; align-items: center; justify-content: center; font-size: 1.8rem; font-weight: 700; margin-bottom: 1rem; }
+    .done p { color: var(--muted); margin: 0 0 1.5rem; }
+{% endblock %}
+{% block content %}
+  <section class="card done">
+    <div class="check" aria-hidden="true">&#10003;</div>
+    <h1>Examination Submitted Successfully</h1>
+    <p>Your examination has been submitted.</p>
+    <a class="btn btn-primary" href="{% url 'student:landing_page' %}">Back to my examinations</a>
+  </section>
+{% endblock %}

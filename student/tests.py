@@ -73,8 +73,16 @@ class LandingPageTests(TestCase):
 
         self.assertEqual(response.status_code, 200)
         mock_list.assert_not_called()
-        self.assertContains(response, "once the Exam Service")
+        self.assertContains(response, "Your examinations will appear here.")
+        self.assertNotContains(response, "Exam Service")  # no internals for students
         self.assertNotContains(response, "No assigned examinations available.")
+
+    @override_settings(EXAM_LIST_IS_SERVER_FILTERED=False, DEBUG=True)
+    @patch("student.views.get_current_user", return_value=(200, STUDENT))
+    def test_dev_hint_only_shown_when_debug_is_on(self, _me):
+        self._login_session()
+        response = self.client.get(reverse("student:landing_page"))
+        self.assertContains(response, "EXAM_LIST_IS_SERVER_FILTERED=1")
 
     @override_settings(EXAM_LIST_IS_SERVER_FILTERED=True)
     @patch("student.views.list_exams", return_value=(200, EXAMS))
@@ -84,6 +92,8 @@ class LandingPageTests(TestCase):
         response = self.client.get(reverse("student:landing_page"))
 
         mock_list.assert_called_once_with("tok")
+        self.assertContains(response, "Welcome back, Jane Doe!")
+        self.assertContains(response, "My Assigned Examinations")
         self.assertContains(response, "Midterm A")
         self.assertContains(response, "Midterm B")
         self.assertContains(response, "Open")
@@ -96,6 +106,9 @@ class LandingPageTests(TestCase):
         self._login_session()
         response = self.client.get(reverse("student:landing_page"))
         self.assertContains(response, "No assigned examinations available.")
+        self.assertContains(
+            response, "You currently have no examinations assigned to your account."
+        )
 
     @override_settings(EXAM_LIST_IS_SERVER_FILTERED=True)
     @patch("student.views.list_exams", return_value=(200, [{"title": "no id"}, "junk"]))
@@ -167,3 +180,254 @@ class ListExamsClientTests(TestCase):
         mock_get.return_value = self._resp(200, {"error": "x"})
         with self.assertRaises(GatewayError):
             list_exams("tok")
+
+
+from django.template.loader import render_to_string
+
+OPEN_EXAM = {
+    "examId": "exm_open",
+    "title": "Open Exam",
+    "duration": 60,
+    "startTime": "2020-01-01T00:00:00Z",
+    "endTime": "2099-01-01T00:00:00Z",
+    "instruction": "Bring a calculator.",
+}
+FUTURE_EXAM = {**OPEN_EXAM, "examId": "exm_future", "title": "Future Exam",
+               "startTime": "2098-01-01T00:00:00Z"}
+PAST_EXAM = {**OPEN_EXAM, "examId": "exm_past", "title": "Past Exam",
+             "endTime": "2021-01-01T00:00:00Z"}
+ALL = [OPEN_EXAM, FUTURE_EXAM, PAST_EXAM]
+
+
+class _LoggedIn:
+    def _login_session(self, **extra):
+        session = self.client.session
+        session["access_token"] = "tok"
+        session["refresh_token"] = "ref"
+        for k, v in extra.items():
+            session[k] = v
+        session.save()
+        self.client.cookies[settings.SESSION_COOKIE_NAME] = session.session_key
+
+
+@override_settings(EXAM_LIST_IS_SERVER_FILTERED=True, EXAM_START_ENABLED=False)
+@patch("student.views.list_exams", return_value=(200, ALL))
+@patch("student.views.get_current_user", return_value=(200, STUDENT))
+class ExamDetailTests(_LoggedIn, TestCase):
+    def test_requires_login(self, *_):
+        r = self.client.get(reverse("student:exam_detail", args=["exm_open"]))
+        self.assertRedirects(r, reverse("student:login_page"), fetch_redirect_response=False)
+
+    def test_shows_details_and_optional_instruction(self, *_):
+        self._login_session()
+        r = self.client.get(reverse("student:exam_detail", args=["exm_open"]))
+        self.assertContains(r, "Open Exam")
+        self.assertContains(r, "60 minutes")
+        self.assertContains(r, "Bring a calculator.")
+
+    def test_no_invented_instruction_when_api_has_none(self, *_):
+        self._login_session()
+        r = self.client.get(reverse("student:exam_detail", args=["exm_future"]))
+        # FUTURE_EXAM inherits an instruction; use one without it
+        with patch("student.views.list_exams", return_value=(200, [
+            {k: v for k, v in OPEN_EXAM.items() if k != "instruction"}])):
+            r = self.client.get(reverse("student:exam_detail", args=["exm_open"]))
+        self.assertNotContains(r, "Instructions</h2>")
+
+    def test_exam_not_in_list_is_404(self, *_):
+        self._login_session()
+        r = self.client.get(reverse("student:exam_detail", args=["exm_other_student"]))
+        self.assertEqual(r.status_code, 404)
+
+    def test_start_is_disabled_while_start_not_enabled(self, *_):
+        self._login_session()
+        r = self.client.get(reverse("student:exam_detail", args=["exm_open"]))
+        self.assertContains(r, "Starting examinations is not available yet.")
+        self.assertNotContains(r, 'id="start-dialog"')
+
+    @override_settings(EXAM_START_ENABLED=True)
+    def test_start_dialog_present_for_open_exam_when_enabled(self, *_):
+        self._login_session()
+        r = self.client.get(reverse("student:exam_detail", args=["exm_open"]))
+        self.assertContains(r, 'id="start-dialog"')
+
+    @override_settings(EXAM_START_ENABLED=True)
+    def test_upcoming_and_closed_cannot_be_started(self, *_):
+        self._login_session()
+        r = self.client.get(reverse("student:exam_detail", args=["exm_future"]))
+        self.assertContains(r, "not open yet")
+        r = self.client.get(reverse("student:exam_detail", args=["exm_past"]))
+        self.assertContains(r, "has closed")
+
+    @override_settings(EXAM_LIST_IS_SERVER_FILTERED=False)
+    def test_redirects_to_landing_while_list_unverified(self, _me, mock_list):
+        self._login_session()
+        r = self.client.get(reverse("student:exam_detail", args=["exm_open"]))
+        self.assertRedirects(r, reverse("student:landing_page"), fetch_redirect_response=False)
+        mock_list.assert_not_called()
+
+
+@override_settings(EXAM_LIST_IS_SERVER_FILTERED=True, EXAM_START_ENABLED=True)
+@patch("student.views.list_exams", return_value=(200, ALL))
+@patch("student.views.get_current_user", return_value=(200, STUDENT))
+class StartExamTests(_LoggedIn, TestCase):
+    URL = staticmethod(lambda eid: reverse("student:start_exam", args=[eid]))
+
+    def test_get_not_allowed(self, *_):
+        self._login_session()
+        self.assertEqual(self.client.get(self.URL("exm_open")).status_code, 405)
+
+    @patch("student.views.start_exam_session")
+    def test_success_stores_attempt_and_redirects(self, mock_start, *_):
+        mock_start.return_value = (201, {"attemptId": "att_1", "timeRemaining": 3600})
+        self._login_session()
+        r = self.client.post(self.URL("exm_open"))
+        self.assertRedirects(
+            r, reverse("student:exam_session", args=["att_1"]), fetch_redirect_response=False
+        )
+        mock_start.assert_called_once_with("tok", "exm_open", "usr_8f92a1b4")
+        self.assertEqual(self.client.session["attempt"]["attempt_id"], "att_1")
+
+    @patch("student.views.start_exam_session", return_value=(404, None))
+    def test_api_404_shows_error_and_no_attempt(self, _start, *_):
+        self._login_session()
+        r = self.client.post(self.URL("exm_open"))
+        self.assertContains(r, "could not be started (HTTP 404)")
+        self.assertNotIn("attempt", self.client.session)
+
+    @patch("student.views.start_exam_session", return_value=(201, {"attemptId": "../x"}))
+    def test_unsafe_attempt_id_is_rejected(self, _start, *_):
+        self._login_session()
+        r = self.client.post(self.URL("exm_open"))
+        self.assertContains(r, "could not be started")
+
+    @patch("student.views.start_exam_session")
+    def test_closed_exam_does_not_call_api(self, mock_start, *_):
+        self._login_session()
+        r = self.client.post(self.URL("exm_past"))
+        mock_start.assert_not_called()
+        self.assertContains(r, "has closed")
+
+    @patch("student.views.start_exam_session")
+    def test_unlisted_exam_does_not_call_api(self, mock_start, *_):
+        self._login_session()
+        r = self.client.post(self.URL("exm_someone_elses"))
+        self.assertEqual(r.status_code, 404)
+        mock_start.assert_not_called()
+
+    @override_settings(EXAM_START_ENABLED=False)
+    @patch("student.views.start_exam_session")
+    def test_flag_off_blocks_start(self, mock_start, *_):
+        self._login_session()
+        r = self.client.post(self.URL("exm_open"))
+        mock_start.assert_not_called()
+        self.assertContains(r, "not available yet")
+
+
+@patch("student.views.get_current_user", return_value=(200, STUDENT))
+class ExamSessionAndSubmittedTests(_LoggedIn, TestCase):
+    ATTEMPT = {"attempt_id": "att_1", "exam_id": "exm_open", "title": "Open Exam",
+               "duration": 60, "deadline": 4102444800}
+
+    def test_session_requires_matching_attempt(self, *_):
+        self._login_session()
+        r = self.client.get(reverse("student:exam_session", args=["att_1"]))
+        self.assertRedirects(r, reverse("student:landing_page"), fetch_redirect_response=False)
+        self._login_session(attempt=self.ATTEMPT)
+        r = self.client.get(reverse("student:exam_session", args=["att_other"]))
+        self.assertRedirects(r, reverse("student:landing_page"), fetch_redirect_response=False)
+
+    def test_session_page_is_honest_about_pending_integrations(self, *_):
+        self._login_session(attempt=self.ATTEMPT)
+        r = self.client.get(reverse("student:exam_session", args=["att_1"]))
+        self.assertContains(r, "Open Exam")
+        self.assertContains(r, 'role="timer"')
+        self.assertContains(r, "questions are not available yet")
+        self.assertContains(r, "Autosave is not connected yet")
+        self.assertContains(r, "Submission is not available yet.")
+        self.assertNotContains(r, "Examination Submitted")
+
+    def test_session_without_deadline_says_timer_unavailable(self, *_):
+        self._login_session(attempt={**self.ATTEMPT, "deadline": None})
+        r = self.client.get(reverse("student:exam_session", args=["att_1"]))
+        self.assertContains(r, "Timer unavailable")
+
+    def test_submitted_page_not_reachable_without_recorded_success(self, *_):
+        self._login_session(attempt=self.ATTEMPT)
+        r = self.client.get(reverse("student:exam_submitted", args=["att_1"]))
+        self.assertRedirects(r, reverse("student:landing_page"), fetch_redirect_response=False)
+
+    def test_submitted_page_shows_after_recorded_success(self, *_):
+        self._login_session(submitted_attempts=["att_1"])
+        r = self.client.get(reverse("student:exam_submitted", args=["att_1"]))
+        self.assertContains(r, "Examination Submitted Successfully")
+
+
+class QuestionPartialTests(TestCase):
+    """Renders the reusable block with a throwaway view-model (test data only)."""
+
+    def _render(self, **q):
+        base = {"id": "x1", "number": 1, "text": "T?", "choices": []}
+        return render_to_string("student/_question.html", {"question": {**base, **q}})
+
+    def test_choice_types_use_radios(self):
+        html = self._render(type="MULTIPLE_CHOICE", choices=[{"id": "a", "text": "A"}, {"id": "b", "text": "B"}])
+        self.assertEqual(html.count('type="radio"'), 2)
+        html = self._render(type="TRUE_FALSE", choices=[{"id": "t", "text": "True"}])
+        self.assertIn('type="radio"', html)
+
+    def test_identification_is_text_input_and_essay_is_textarea(self):
+        self.assertIn('type="text"', self._render(type="IDENTIFICATION"))
+        self.assertIn("<textarea", self._render(type="ESSAY"))
+
+    def test_unknown_type_is_flagged_not_guessed(self):
+        self.assertIn("not supported", self._render(type="SOMETHING_NEW"))
+
+    def test_template_comment_does_not_leak_into_page(self):
+        html = self._render(type="ESSAY")
+        self.assertNotIn("{#", html)
+        self.assertNotIn("Reusable question block", html)
+
+    def test_question_text_is_escaped(self):
+        self.assertIn("&lt;script&gt;", self._render(type="ESSAY", text="<script>"))
+
+
+class StartClientTests(TestCase):
+    @patch("student.gateway_client.requests.post")
+    def test_posts_documented_body_to_quoted_path(self, mock_post):
+        import json as _json
+        from requests import Response
+        from student.gateway_client import start_exam_session
+
+        r = Response(); r.status_code = 201
+        r._content = _json.dumps({"attemptId": "att_1"}).encode()
+        mock_post.return_value = r
+        status, body = start_exam_session("tok", "exm_1", "usr_1")
+
+        self.assertEqual((status, body), (201, {"attemptId": "att_1"}))
+        args, kwargs = mock_post.call_args
+        self.assertTrue(args[0].endswith("/api/v1/exam/exm_1/sessions/start"))
+        self.assertEqual(kwargs["json"], {"studentId": "usr_1"})
+        self.assertEqual(kwargs["headers"]["Authorization"], "Bearer tok")
+
+    @patch("student.gateway_client.requests.post")
+    def test_non_success_returns_status_and_no_body(self, mock_post):
+        from requests import Response
+        from student.gateway_client import start_exam_session
+
+        r = Response(); r.status_code = 404; r._content = b'{"error":"Exam not found"}'
+        mock_post.return_value = r
+        self.assertEqual(start_exam_session("tok", "exm_1", "usr_1"), (404, None))
+
+
+class ExamOrderingTests(TestCase):
+    def test_open_first_then_upcoming_then_closed(self):
+        from student.views import _prepare_exams
+
+        ordered = _prepare_exams([PAST_EXAM, FUTURE_EXAM, OPEN_EXAM])
+        self.assertEqual([e["exam_id"] for e in ordered], ["exm_open", "exm_future", "exm_past"])
+
+    def test_unsafe_exam_ids_are_skipped(self):
+        from student.views import _prepare_exams
+
+        self.assertEqual(_prepare_exams([{**OPEN_EXAM, "examId": "a/b"}, {**OPEN_EXAM, "examId": 5}]), [])

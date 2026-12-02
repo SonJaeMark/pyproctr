@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Cascadia+Code:ital,wght@0,200..700;1,200..700&family=Montserrat:ital,wght@0,100..900;1,100..900&family=Pacifico&display=swap" rel="stylesheet">
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>{% block title %}PyProctor{% endblock %}</title>
+  <style>
+    <style>
+    :root {
+      --blue-700: #1d4ed8;
+      --blue-600: #2563eb;
+      --blue-100: #dbeafe;
+      --blue-50: #eff6ff;
+      --ink: #0f172a;
+      --muted: #475569;
+      --line: #e2e8f0;
+      --bg: #f4f7fb;
+      --card: #ffffff;
+      --ok-bg: #dcfce7; --ok-ink: #166534;
+      --warn-bg: #fef3c7; --warn-ink: #92400e;
+      --err-bg: #fee2e2; --err-ink: #991b1b;
+      --radius: 12px;
+      --shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
+    }
+    
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: 'Montserrat',system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      color: var(--ink);
+      background: var(--bg);
+      line-height: 1.5;
+    }
+    a { color: var(--blue-700); }
+    :focus-visible { outline: 3px solid var(--blue-600); outline-offset: 2px; }
+
+    .topbar {
+      background: var(--card);
+      border-bottom: 1px solid var(--line);
+    }
+    .topbar-inner {
+      max-width: 960px;
+      margin: 0 auto;
+      padding: 0.75rem 1.25rem;
+      display: flex;
+      align-items: center;
+      gap: 1.25rem;
+      flex-wrap: wrap;
+    }
+    .brand { font-weight: 700; font-size: 1.15rem; color: var(--blue-700); text-decoration: none; }
+    .nav { display: flex; gap: 1rem; margin-right: auto; }
+    .nav a { color: var(--muted); text-decoration: none; font-weight: 600; font-size: 0.95rem; padding: 0.25rem 0; border-bottom: 2px solid transparent; }
+    .nav a[aria-current="page"] { color: var(--blue-700); border-bottom-color: var(--blue-600); }
+    .who { color: var(--muted); font-size: 0.9rem; }
+    .topbar form { margin: 0; }
+
+    main { max-width: 960px; margin: 0 auto; padding: 1.5rem 1.25rem 3rem; }
+    h1 { margin: 0 0 0.25rem; font-size: 1.6rem; line-height: 1.25; }
+    h2 { font-size: 1.1rem; margin: 0 0 0.5rem; }
+    .lead { margin: 0 0 1.5rem; color: var(--muted); }
+
+    .card {
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow);
+      padding: 1.25rem;
+    }
+    .card + .card { margin-top: 1rem; }
+
+    .btn {
+      display: inline-block;
+      padding: 0.6rem 1.1rem;
+      border-radius: 8px;
+      border: 1px solid transparent;
+      font: inherit;
+      font-weight: 600;
+      font-size: 0.95rem;
+      cursor: pointer;
+      text-decoration: none;
+      text-align: center;
+    }
+    .btn-primary { background: var(--blue-600); color: #fff; }
+    .btn-primary:hover { background: var(--blue-700); }
+    .btn-secondary { background: #fff; color: var(--blue-700); border-color: var(--blue-100); }
+    .btn-secondary:hover { background: var(--blue-50); }
+    .btn-quiet { background: transparent; color: var(--muted); border-color: var(--line); }
+    .btn-quiet:hover { background: var(--bg); }
+    .btn[disabled], .btn[aria-disabled="true"] { background: #e2e8f0; color: #64748b; border-color: transparent; cursor: not-allowed; }
+
+    .badge { display: inline-block; padding: 0.2rem 0.65rem; border-radius: 999px; font-size: 0.8rem; font-weight: 600; white-space: nowrap; }
+    .badge-open { background: var(--ok-bg); color: var(--ok-ink); }
+    .badge-upcoming { background: var(--blue-100); color: #1e40af; }
+    .badge-closed, .badge-unknown { background: #e5e7eb; color: #374151; }
+
+    .alert { padding: 0.7rem 0.9rem; border-radius: 8px; font-size: 0.92rem; margin-bottom: 1rem; }
+    .alert-error { background: var(--err-bg); color: var(--err-ink); }
+    .alert-warn { background: var(--warn-bg); color: var(--warn-ink); }
+    .alert-info { background: var(--blue-50); color: #1e3a8a; }
+
+    dl.meta { display: flex; flex-wrap: wrap; gap: 0.35rem 1.75rem; margin: 0; }
+    dl.meta div { min-width: 0; }
+    dl.meta dt { font-size: 0.78rem; color: var(--muted); }
+    dl.meta dd { margin: 0; font-weight: 600; font-size: 0.95rem; }
+
+    dialog { border: none; border-radius: var(--radius); padding: 1.5rem; max-width: 440px; width: calc(100% - 2rem); box-shadow: 0 20px 50px rgba(15, 23, 42, 0.25); }
+    dialog::backdrop { background: rgba(15, 23, 42, 0.45); }
+    dialog h2 { font-size: 1.2rem; }
+    dialog p { color: var(--muted); margin: 0 0 1rem; }
+    .dialog-actions { display: flex; gap: 0.6rem; justify-content: flex-end; flex-wrap: wrap; }
+
+    @media (max-width: 600px) {
+      h1 { font-size: 1.35rem; }
+      .who { display: none; }
+    }
+    @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+    {% block extra_css %}{% endblock %}
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="{% url 'student:landing_page' %}">PyProctor</a>
+      <nav class="nav" aria-label="Main">
+        <a href="{% url 'student:landing_page' %}" {% block nav_exams_current %}{% endblock %}>My Examinations</a>
+      </nav>
+      {% if profile %}<span class="who">Welcome, {{ profile.fullName|default:profile.email }}</span>{% endif %}
+      <form method="post" action="{% url 'student:logout' %}">
+        {% csrf_token %}
+        <button type="submit" class="btn btn-quiet">Log Out</button>
+      </form>
+    </div>
+  </header>
+  {% block hero %}{% endblock %}
+
+  <main>
+    {% if gateway_error %}<div class="alert alert-error" role="alert">{{ gateway_error }}</div>{% endif %}
+    {% block content %}{% endblock %}
+  </main>
+
+  <script>
+    // Show dates in the student's own time zone; the server-rendered UTC text
+    // stays as the fallback when JavaScript is unavailable.
+    document.querySelectorAll("time[data-local]").forEach(function (el) {
+      var d = new Date(el.getAttribute("datetime"));
+      if (!isNaN(d)) {
+        el.textContent = d.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+      }
+    });
+  </script>
+  {% block scripts %}{% endblock %}
+</body>
+</html>

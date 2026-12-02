@@ -1,5 +1,8 @@
+import re
+import time
+
 from django.conf import settings
-from django.http import JsonResponse
+from django.http import Http404, JsonResponse
 from django.shortcuts import redirect, render
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
@@ -13,7 +16,15 @@ from .gateway_client import (
     login_student,
     logout_session,
     refresh_access_token,
+    start_exam_session,
 )
+
+# IDs from the API are used in URLs; anything else is skipped / rejected.
+_SAFE_ID = re.compile(r"^[\w-]+$")
+
+# Submission is still waiting on the Exam Service request body. Flip this only
+# when a submit view that calls the real endpoint exists.
+SUBMIT_INTEGRATED = False
 
 
 def health_check(request):
@@ -63,12 +74,17 @@ def login_page(request):
     return render(request, "student/login.html")
 
 
-def landing_page(request):
+def _require_student(request):
+    """Resolve the signed-in student via /auth/me (refreshing the token once).
+
+    Returns (access_token, profile, None) on success, or (None, None, response)
+    when the caller should return that response instead.
+    """
     access_token = request.session.get("access_token")
     refresh_token = request.session.get("refresh_token")
 
     if not access_token:
-        return redirect("student:login_page")
+        return None, None, redirect("student:login_page")
 
     try:
         status_code, profile = get_current_user(access_token)
@@ -80,56 +96,240 @@ def landing_page(request):
                 request.session["access_token"] = access_token
                 status_code, profile = get_current_user(access_token)
     except GatewayError as exc:
-        return render(
-            request,
-            "student/landing.html",
-            {"profile": None, "gateway_error": str(exc)},
+        return (
+            None,
+            None,
+            render(
+                request,
+                "student/landing.html",
+                {"profile": None, "gateway_error": str(exc)},
+            ),
         )
 
     if status_code != 200:
         request.session.flush()
-        return redirect("student:login_page")
+        return None, None, redirect("student:login_page")
 
     # The portal is student-only. Anything else is rejected, not shown a list.
     if (profile or {}).get("role") != "STUDENT":
         request.session.flush()
-        return render(
-            request,
-            "student/login.html",
-            {"error": "This portal is for student accounts only."},
+        return (
+            None,
+            None,
+            render(
+                request,
+                "student/login.html",
+                {"error": "This portal is for student accounts only."},
+            ),
         )
 
-    context = {
-        "profile": profile,
-        "exams": [],
-        "exams_pending_filter": False,
-        "exams_error": None,
-    }
+    return access_token, profile, None
 
-    # GET /api/v1/exam is not documented as filtered to the caller. Until the
-    # Exam Service team confirms it, do not display (or fetch) the list: showing
-    # every exam would break "only my assigned exams".
+
+def _load_exams(access_token):
+    """Fetch the exam list. Returns (exams, state, message).
+
+    state: "ok" | "pending" | "error" | "unauthorized".
+    GET /api/v1/exam is not documented as filtered to the caller. Until the
+    Exam Service team confirms it, the list is neither fetched nor shown:
+    showing every exam would break "only my assigned exams".
+    """
     if not settings.EXAM_LIST_IS_SERVER_FILTERED:
-        context["exams_pending_filter"] = True
-        return render(request, "student/landing.html", context)
+        return None, "pending", None
 
     try:
         exams_status, exams = list_exams(access_token)
     except GatewayError as exc:
-        context["exams_error"] = str(exc)
-        return render(request, "student/landing.html", context)
+        return None, "error", str(exc)
 
     if exams_status == 401:
+        return None, "unauthorized", None
+    if exams_status != 200 or exams is None:
+        return (
+            None,
+            "error",
+            f"Could not load your examinations (HTTP {exams_status}). Please try again.",
+        )
+    return _prepare_exams(exams), "ok", None
+
+
+def landing_page(request):
+    access_token, profile, response = _require_student(request)
+    if response:
+        return response
+
+    exams, state, message = _load_exams(access_token)
+    if state == "unauthorized":
         request.session.flush()
         return redirect("student:login_page")
-    if exams_status != 200 or exams is None:
-        context["exams_error"] = (
-            f"Could not load your examinations (HTTP {exams_status}). Please try again."
-        )
-        return render(request, "student/landing.html", context)
 
-    context["exams"] = _prepare_exams(exams)
-    return render(request, "student/landing.html", context)
+    return render(
+        request,
+        "student/landing.html",
+        {
+            "profile": profile,
+            "exams": exams or [],
+            "exams_pending_filter": state == "pending",
+            "exams_error": message if state == "error" else None,
+            # Developer-only hint on the pending state; never shown when DEBUG is off.
+            "show_dev_hint": settings.DEBUG,
+        },
+    )
+
+
+def _find_exam(request, access_token, profile, exam_id):
+    """Find one exam inside the list the Exam Service returned for this student.
+
+    There is no documented single-exam endpoint, so details come from that same
+    list. An exam that is not in it is a 404, which also stops students from
+    opening an exam by typing its ID.
+    Returns (exam, None) or (None, response).
+    """
+    exams, state, message = _load_exams(access_token)
+    if state == "unauthorized":
+        request.session.flush()
+        return None, redirect("student:login_page")
+    if state == "pending":
+        return None, redirect("student:landing_page")
+    if state == "error":
+        return None, render(
+            request,
+            "student/landing.html",
+            {"profile": profile, "exams": [], "exams_error": message},
+        )
+    exam = next((e for e in exams if e["exam_id"] == exam_id), None)
+    if exam is None:
+        raise Http404("Examination not found.")
+    return exam, None
+
+
+def _start_block_reason(exam):
+    if exam["availability"] == "upcoming":
+        return "This examination is not open yet."
+    if exam["availability"] == "closed":
+        return "This examination has closed."
+    if exam["availability"] != "open":
+        return "This examination's availability could not be determined."
+    if not settings.EXAM_START_ENABLED:
+        return "Starting examinations is not available yet."
+    return None
+
+
+def _render_detail(request, profile, exam, action_error=None):
+    return render(
+        request,
+        "student/exam_detail.html",
+        {
+            "profile": profile,
+            "exam": exam,
+            "start_block_reason": _start_block_reason(exam),
+            "action_error": action_error,
+        },
+    )
+
+
+def exam_detail(request, exam_id):
+    access_token, profile, response = _require_student(request)
+    if response:
+        return response
+    exam, response = _find_exam(request, access_token, profile, exam_id)
+    if response:
+        return response
+    return _render_detail(request, profile, exam)
+
+
+@require_POST
+def start_exam(request, exam_id):
+    access_token, profile, response = _require_student(request)
+    if response:
+        return response
+    exam, response = _find_exam(request, access_token, profile, exam_id)
+    if response:
+        return response
+
+    reason = _start_block_reason(exam)
+    if reason:
+        return _render_detail(request, profile, exam, action_error=reason)
+
+    student_id = profile.get("userId")
+    if not student_id:
+        return _render_detail(
+            request, profile, exam, action_error="Your student ID could not be determined."
+        )
+
+    try:
+        status_code, attempt = start_exam_session(access_token, exam["exam_id"], student_id)
+    except GatewayError as exc:
+        return _render_detail(request, profile, exam, action_error=str(exc))
+
+    attempt_id = (attempt or {}).get("attemptId")
+    if status_code not in (200, 201) or not isinstance(attempt_id, str) or not _SAFE_ID.match(attempt_id):
+        return _render_detail(
+            request,
+            profile,
+            exam,
+            action_error=(
+                f"The examination could not be started (HTTP {status_code}). "
+                "Please try again or contact your instructor."
+            ),
+        )
+
+    time_remaining = attempt.get("timeRemaining")
+    request.session["attempt"] = {
+        "attempt_id": attempt_id,
+        "exam_id": exam["exam_id"],
+        "title": exam["title"],
+        "duration": exam["duration"],
+        # None when the API gave no usable timeRemaining: the page then says the
+        # timer is unavailable instead of guessing one.
+        "deadline": int(time.time()) + int(time_remaining)
+        if isinstance(time_remaining, (int, float)) and time_remaining >= 0
+        else None,
+    }
+    return redirect("student:exam_session", attempt_id=attempt_id)
+
+
+def exam_session(request, attempt_id):
+    access_token, profile, response = _require_student(request)
+    if response:
+        return response
+
+    attempt = request.session.get("attempt")
+    if not attempt or attempt.get("attempt_id") != attempt_id:
+        return redirect("student:landing_page")
+
+    deadline = attempt.get("deadline")
+    remaining = max(0, deadline - int(time.time())) if deadline is not None else None
+    total = attempt["duration"] * 60 if isinstance(attempt.get("duration"), (int, float)) else None
+
+    return render(
+        request,
+        "student/exam_session.html",
+        {
+            "profile": profile,
+            "attempt": attempt,
+            "remaining_seconds": remaining,
+            "total_seconds": total,
+            # Pending integrations (see README of this change): question
+            # retrieval has no endpoint, autosave payload is unverified (400),
+            # submit request body is not final.
+            "questions": [],
+            "submit_enabled": SUBMIT_INTEGRATED,
+        },
+    )
+
+
+def exam_submitted(request, attempt_id):
+    """Confirmation page. Only reachable after a submit view has recorded a
+    successful API response for this attempt; typing the URL shows nothing."""
+    access_token, profile, response = _require_student(request)
+    if response:
+        return response
+
+    if attempt_id not in request.session.get("submitted_attempts", []):
+        return redirect("student:landing_page")
+
+    return render(request, "student/submitted.html", {"profile": profile})
 
 
 def _prepare_exams(raw_exams: list) -> list[dict]:
@@ -138,7 +338,11 @@ def _prepare_exams(raw_exams: list) -> list[dict]:
     now = timezone.now()
     prepared = []
     for item in raw_exams:
-        if not isinstance(item, dict) or not item.get("examId"):
+        if (
+            not isinstance(item, dict)
+            or not isinstance(item.get("examId"), str)
+            or not _SAFE_ID.match(item["examId"])
+        ):
             continue
         start = parse_datetime(item.get("startTime") or "")
         end = parse_datetime(item.get("endTime") or "")
@@ -158,9 +362,22 @@ def _prepare_exams(raw_exams: list) -> list[dict]:
                 "start": start,
                 "end": end,
                 "availability": availability,
+                # Only present if the API returns them (they exist on the create
+                # payload; the list response in the docs does not include them).
+                "description": item.get("description") or "",
+                "instruction": item.get("instruction") or "",
             }
         )
-    prepared.sort(key=lambda e: (e["start"] is None, e["start"]))
+    # Open first, then upcoming, then anything undetermined, then closed;
+    # earliest start first inside each group.
+    rank = {"open": 0, "upcoming": 1, "unknown": 2, "closed": 3}
+    prepared.sort(
+        key=lambda e: (
+            rank[e["availability"]],
+            e["start"] is None,
+            e["start"].timestamp() if e["start"] else 0,
+        )
+    )
     return prepared
 
 

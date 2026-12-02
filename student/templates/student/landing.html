@@ -1,135 +1,110 @@
-<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Student Landing</title>
-  <style>
-    body {
-      font-family: system-ui, -apple-system, sans-serif;
-      margin: 0;
-      background: #f4f6f9;
-    }
-    .topbar {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      padding: 0.75rem 1.5rem;
-      background: #ffffff;
-      box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08);
-    }
-    .topbar .brand { font-weight: 700; }
-    .topbar form { margin: 0; }
-    .logout-btn {
-      padding: 0.5rem 1rem;
-      background: #dc2626;
-      color: #fff;
-      border: none;
-      border-radius: 6px;
-      font-size: 0.9rem;
-      font-weight: 600;
-      cursor: pointer;
-    }
-    .logout-btn:hover { background: #b91c1c; }
-    main {
-      max-width: 880px;
-      margin: 1.5rem auto;
-      padding: 0 1.5rem;
-    }
-    h1 { margin: 0 0 0.25rem; font-size: 1.5rem; }
-    .welcome { margin: 0 0 1.5rem; color: #555; font-size: 0.95rem; }
-    .exam-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.75rem; }
-    .exam {
-      background: #ffffff;
-      border-radius: 10px;
-      box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08);
-      padding: 1rem 1.25rem;
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      gap: 1rem;
-    }
-    .exam h2 { margin: 0 0 0.25rem; font-size: 1.05rem; }
-    .exam .meta { margin: 0; color: #555; font-size: 0.85rem; }
-    .badge {
-      flex-shrink: 0;
-      padding: 0.25rem 0.65rem;
-      border-radius: 999px;
-      font-size: 0.8rem;
-      font-weight: 600;
-    }
-    .badge-open { background: #dcfce7; color: #166534; }
-    .badge-upcoming { background: #dbeafe; color: #1e40af; }
-    .badge-closed { background: #e5e7eb; color: #374151; }
-    .badge-unknown { background: #e5e7eb; color: #374151; }
-    .notice {
-      background: #ffffff;
-      border-radius: 10px;
-      box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08);
-      padding: 1.25rem;
-      color: #374151;
-    }
-    .notice.pending { border-left: 4px solid #f59e0b; }
-    .error {
-      margin: 1rem 1.5rem;
-      padding: 0.6rem 0.75rem;
-      background: #fee2e2;
-      color: #991b1b;
-      border-radius: 6px;
-      font-size: 0.875rem;
-    }
-  </style>
-</head>
-<body>
-  <header class="topbar">
-    <span class="brand">PyProctor</span>
-    <form method="post" action="{% url 'student:logout' %}">
-      {% csrf_token %}
-      <button type="submit" class="logout-btn">Log Out</button>
-    </form>
-  </header>
+{% extends "student/base.html" %}
+{% block title %}My Examinations · PyProctor{% endblock %}
+{% block nav_exams_current %}aria-current="page"{% endblock %}
+{% block extra_css %}
+    /* Landing page only. Shared base styles are intentionally untouched. */
+    body { background: #f8fafc; }
+    .topbar { border-bottom: none; }
 
-  {% if gateway_error %}
-    <div class="error">{{ gateway_error }}</div>
+    .hero { background: var(--card); border-bottom: 1px solid var(--line); }
+    .hero-inner { max-width: 960px; margin: 0 auto; padding: 1.75rem 1.25rem 2.1rem; }
+    .hero h1 { font-size: 1.75rem; font-weight: 700; letter-spacing: -0.015em; margin: 0 0 0.35rem; }
+    .hero p { margin: 0; font-size: 1.05rem; color: var(--muted); }
+
+    main { padding-top: 2.25rem; padding-bottom: 4rem; }
+    .section-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 1rem; margin: 0 0 1.25rem; }
+    .section-head h2 { font-size: 1.25rem; font-weight: 700; margin: 0 0 0.2rem; }
+    .section-head p { margin: 0; color: var(--muted); font-size: 1rem; }
+    .count { color: var(--muted); font-size: 0.95rem; white-space: nowrap; }
+
+    .exam-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.9rem; }
+    .exam-card { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 1.5rem; padding: 1.35rem 1.5rem; transition: border-color 0.15s, box-shadow 0.15s; }
+    .exam-card:hover { border-color: #bfdbfe; box-shadow: 0 4px 14px rgba(37, 99, 235, 0.08); }
+    .exam-title-row { display: flex; align-items: center; flex-wrap: wrap; gap: 0.5rem 0.8rem; margin-bottom: 0.9rem; }
+    .exam-title-row h3 { margin: 0; font-size: 1.2rem; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; }
+    .exam-card .badge { font-size: 0.875rem; padding: 0.2rem 0.7rem; }
+    .exam-details { display: flex; flex-wrap: wrap; gap: 0.75rem 2.5rem; margin: 0; }
+    .exam-details dt { font-size: 0.875rem; color: var(--muted); margin-bottom: 0.1rem; }
+    .exam-details dd { margin: 0; font-size: 1rem; font-weight: 600; color: var(--ink); }
+    .exam-action .btn { min-height: 44px; padding: 0.65rem 1.4rem; font-size: 1rem; white-space: nowrap; }
+
+    .state { text-align: center; padding: 3rem 1.5rem; }
+    .state h3 { margin: 0 0 0.4rem; font-size: 1.2rem; font-weight: 600; }
+    .state p { margin: 0; color: var(--muted); font-size: 1rem; }
+    .dev-hint { margin: 1.25rem auto 0; max-width: 560px; padding: 0.65rem 0.9rem; border: 1px dashed #cbd5e1; border-radius: 8px; color: var(--muted); font-size: 0.875rem; text-align: left; }
+    .dev-hint code { font-size: 0.85rem; }
+
+    @media (max-width: 720px) {
+      .exam-card { grid-template-columns: 1fr; gap: 1.1rem; padding: 1.15rem; }
+      .exam-action .btn { width: 100%; }
+    }
+    @media (max-width: 640px) {
+      .hero-inner { padding: 1.4rem 1.25rem 1.6rem; }
+      .hero h1 { font-size: 1.5rem; }
+      main { padding-top: 1.75rem; }
+      .section-head { flex-direction: column; align-items: flex-start; gap: 0.5rem; }
+    }
+{% endblock %}
+{% block hero %}
+  {% if profile %}
+    <section class="hero">
+      <div class="hero-inner">
+        <h1>Welcome back, {{ profile.fullName|default:profile.email }}!</h1>
+        <p>View and manage your assigned examinations below.</p>
+      </div>
+    </section>
   {% endif %}
+{% endblock %}
+{% block content %}
+  {% if profile %}
+    <div class="section-head">
+      <div>
+        <h2>My Assigned Examinations</h2>
+        <p>Here are the examinations assigned to your account.</p>
+      </div>
+      {% if exams %}<span class="count">{{ exams|length }} examination{{ exams|length|pluralize }}</span>{% endif %}
+    </div>
 
-  <main>
-    {% if profile %}
-      <h1>Assigned Examinations</h1>
-      <p class="welcome">Signed in as {{ profile.fullName|default:profile.email }}.</p>
-
-      {% if exams_pending_filter %}
-        <div class="notice pending">
-          Your assigned examinations will appear here once the Exam Service
-          confirms that exam lists are limited to each student's own assignments.
-        </div>
-      {% elif exams_error %}
-        <div class="error" style="margin: 0;">{{ exams_error }}</div>
-      {% elif exams %}
-        <ul class="exam-list">
-          {% for exam in exams %}
-            <li class="exam">
-              <div>
-                <h2>{{ exam.title }}</h2>
-                <p class="meta">
-                  {% if exam.duration %}{{ exam.duration }} minutes{% endif %}
-                  {% if exam.start %}&middot; Opens {{ exam.start|date:"M j, Y H:i" }} UTC{% endif %}
-                  {% if exam.end %}&middot; Closes {{ exam.end|date:"M j, Y H:i" }} UTC{% endif %}
-                </p>
+    {% if exams_pending_filter %}
+      <div class="card state">
+        <h3>Your examinations will appear here.</h3>
+        <p>Your assigned examinations are not available to display yet. Please check back later.</p>
+        {% if show_dev_hint %}
+          <p class="dev-hint">Developer note (visible only while DEBUG is on): the exam list is held back until the Exam Service confirms it is filtered per student. Set <code>EXAM_LIST_IS_SERVER_FILTERED=1</code> in <code>.env</code> and restart to enable it.</p>
+        {% endif %}
+      </div>
+    {% elif exams_error %}
+      <div class="alert alert-error" role="alert">{{ exams_error }}</div>
+    {% elif exams %}
+      <ul class="exam-list">
+        {% for exam in exams %}
+          <li class="card exam-card">
+            <div>
+              <div class="exam-title-row">
+                <h3>{{ exam.title }}</h3>
+                <span class="badge badge-{{ exam.availability }}">{% if exam.availability == "open" %}Open{% elif exam.availability == "upcoming" %}Not yet open{% elif exam.availability == "closed" %}Closed{% else %}Status unknown{% endif %}</span>
               </div>
-              <span class="badge badge-{{ exam.availability }}">
-                {% if exam.availability == "open" %}Open
-                {% elif exam.availability == "upcoming" %}Not yet open
-                {% elif exam.availability == "closed" %}Closed
-                {% else %}Status unknown{% endif %}
-              </span>
-            </li>
-          {% endfor %}
-        </ul>
-      {% else %}
-        <div class="notice">No assigned examinations available.</div>
-      {% endif %}
+              <dl class="exam-details">
+                {% if exam.duration %}<div><dt>Duration</dt><dd>{{ exam.duration }} minutes</dd></div>{% endif %}
+                {% if exam.start %}<div><dt>Starts</dt><dd><time data-local datetime="{{ exam.start|date:'c' }}">{{ exam.start|date:"M j, Y H:i" }} UTC</time></dd></div>{% endif %}
+                {% if exam.end %}<div><dt>Ends</dt><dd><time data-local datetime="{{ exam.end|date:'c' }}">{{ exam.end|date:"M j, Y H:i" }} UTC</time></dd></div>{% endif %}
+              </dl>
+            </div>
+            <div class="exam-action">
+              {% if exam.availability == "open" %}
+                <a class="btn btn-primary" href="{% url 'student:exam_detail' exam.exam_id %}">Start Examination</a>
+              {% else %}
+                <a class="btn btn-secondary" href="{% url 'student:exam_detail' exam.exam_id %}">View Details</a>
+              {% endif %}
+            </div>
+          </li>
+        {% endfor %}
+      </ul>
+    {% else %}
+      <div class="card state">
+        <h3>No assigned examinations available.</h3>
+        <p>You currently have no examinations assigned to your account.</p>
+      </div>
     {% endif %}
-  </main>
-</body>
-</html>
+  {% endif %}
+{% endblock %}
