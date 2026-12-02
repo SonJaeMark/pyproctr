@@ -80,7 +80,7 @@ EXAM_START_ENABLED = os.environ.get(
 # Keep this OFF until the Exam Service team confirms (and a two-student Postman
 # test proves) that each student only receives their own assigned exams.
 EXAM_LIST_IS_SERVER_FILTERED = os.environ.get(
-    "EXAM_LIST_IS_SERVER_FILTERED", "0"
+    "EXAM_LIST_IS_SERVER_FILTERED", "1"
 ).strip().lower() in ("1", "true", "yes")
 
 TEMPLATES = [
