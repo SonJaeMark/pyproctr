@@ -218,7 +218,7 @@ def _start_block_reason(exam):
 def _render_detail(request, profile, exam, action_error=None):
     return render(
         request,
-        "student/exam_detail.html",
+        "student/exam_session.html",
         {
             "profile": profile,
             "exam": exam,

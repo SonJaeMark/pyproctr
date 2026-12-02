@@ -1,0 +1,456 @@
+{% extends "student/base.html" %}
+{% block title %}{{ attempt.title }} · PyProctor{% endblock %}
+{% block extra_css %}
+    .exam-top { position: sticky; top: 0; z-index: 5; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); padding: 1rem 1.25rem; margin-bottom: 1rem; }
+    .exam-top-row { display: flex; justify-content: space-between; align-items: center; gap: 1rem; flex-wrap: wrap; }
+    .exam-top h1 { margin: 0; font-size: 1.25rem; }
+    .timer-box { text-align: right; }
+    .timer-label { font-size: 0.78rem; color: var(--muted); }
+    #timer { font-size: 1.6rem; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--blue-700); }
+    #timer.low { color: var(--err-ink); }
+    .meter { height: 6px; background: var(--line); border-radius: 999px; overflow: hidden; margin-top: 0.75rem; }
+    .meter > span { display: block; height: 100%; width: 100%; background: var(--blue-600); }
+    .save-status { font-size: 0.88rem; margin-top: 0.6rem; color: var(--muted); }
+    .save-status[data-state="saved"] { color: var(--ok-ink); }
+    .save-status[data-state="error"] { color: var(--err-ink); }
+    fieldset.question { border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); box-shadow: var(--shadow); padding: 1rem 1.25rem 1.25rem; margin: 0 0 1rem; }
+    fieldset.question legend { font-weight: 600; padding: 0 0.4rem; max-width: 100%; }
+    .q-number { color: var(--blue-700); }
+    .choices { display: grid; gap: 0.5rem; margin-top: 0.5rem; }
+    .choice { display: flex; gap: 0.65rem; align-items: flex-start; padding: 0.6rem 0.75rem; border: 1px solid var(--line); border-radius: 8px; cursor: pointer; }
+    .choice:hover { background: var(--blue-50); }
+    .choice input { margin-top: 0.3rem; }
+    .text-answer, .essay-answer { width: 100%; margin-top: 0.5rem; padding: 0.65rem 0.75rem; border: 1px solid #cbd5e1; border-radius: 8px; font: inherit; }
+    .essay-answer { resize: vertical; }
+    .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+    .submit-bar { display: flex; align-items: center; gap: 1rem; flex-wrap: wrap; margin-top: 1.5rem; }
+    .submit-bar .note { color: var(--muted); font-size: 0.92rem; }
+    /* Anti-cheat pause notification */
+#anti-cheat-dialog {
+    width: min(440px, calc(100% - 2rem));
+    border: 1px solid var(--line);
+    border-radius: 16px;
+    padding: 1.5rem;
+    box-shadow: 0 20px 60px rgba(0, 0, 0, 0.25);
+}
+
+#anti-cheat-dialog::backdrop {
+    background: rgba(15, 23, 42, 0.75);
+    backdrop-filter: blur(4px);
+}
+
+.anti-cheat-content {
+    text-align: center;
+}
+
+.anti-cheat-icon {
+    font-size: 2.5rem;
+    margin-bottom: 0.75rem;
+}
+
+.anti-cheat-content h2 {
+    margin: 0 0 0.75rem;
+    color: var(--err-ink);
+}
+
+.anti-cheat-content p {
+    color: var(--muted);
+    line-height: 1.6;
+}
+
+.violation-count {
+    margin: 1rem 0;
+    padding: 0.75rem;
+    background: var(--blue-50);
+    border-radius: 8px;
+    font-weight: 600;
+}
+{% endblock %}
+{% block content %}
+  <section class="exam-top" aria-label="Examination status">
+    <div class="exam-top-row">
+      <h1>{{ attempt.title }}</h1>
+      <div class="timer-box">
+        <div class="timer-label">Time remaining</div>
+        {% if remaining_seconds is not None %}
+          <div id="timer" role="timer" data-remaining="{{ remaining_seconds }}"{% if total_seconds %} data-total="{{ total_seconds }}"{% endif %}>--:--</div>
+        {% else %}
+          <div id="timer-unavailable" class="note">Timer unavailable</div>
+        {% endif %}
+      </div>
+    </div>
+    {% if remaining_seconds is not None and total_seconds %}<div class="meter" aria-hidden="true"><span id="meter-bar"></span></div>{% endif %}
+    <p class="save-status" id="save-status" data-state="idle" aria-live="polite">Autosave is not connected yet. Your answers are not being saved.</p>
+    <p id="time-up" class="alert alert-error" role="alert" hidden style="margin:0.75rem 0 0;">Time is up.</p>
+  </section>
+
+  <form id="exam-form" onsubmit="return false;">
+    {% if questions %}
+      {% for question in questions %}{% include "student/_question.html" %}{% endfor %}
+    {% else %}
+      <div class="alert alert-warn">The examination questions are not available yet. They will appear here once the Exam Service provides them.</div>
+    {% endif %}
+
+    <div class="submit-bar">
+      <button type="button" class="btn btn-primary" id="open-submit"{% if not submit_enabled %} disabled{% endif %}>Submit Examination</button>
+      {% if not submit_enabled %}<span class="note">Submission is not available yet.</span>{% endif %}
+    </div>
+  </form>
+
+<dialog id="anti-cheat-dialog"
+        aria-labelledby="anti-cheat-title"
+        aria-describedby="anti-cheat-message">
+    <div class="anti-cheat-content">
+        <div class="anti-cheat-icon">⚠️</div>
+
+        <h2 id="anti-cheat-title">Examination Paused</h2>
+
+        <p id="anti-cheat-message">
+            Suspicious activity was detected.
+        </p>
+
+        <div class="violation-count">
+            Violations detected:
+            <span id="violation-count">0</span>/3
+        </div>
+
+        <p id="anti-cheat-warning">
+            Please return your attention to the examination.
+        </p>
+
+        <button type="button"
+                class="btn btn-primary"
+                id="resume-exam">
+            Resume Examination
+        </button>
+    </div>
+</dialog>
+
+  <dialog id="submit-dialog" aria-labelledby="submit-title">
+    <h2 id="submit-title">Submit your examination?</h2>
+    <p>Submitting will finalize your answers. You will not be able to change them afterwards.</p>
+    <div class="dialog-actions">
+      <button type="button" class="btn btn-quiet" id="cancel-submit">Keep working</button>
+      <button type="button" class="btn btn-primary" id="confirm-submit" disabled>Yes, submit</button>
+    </div>
+  </dialog>
+{% endblock %}
+{% block scripts %}
+
+<script>
+(function () {
+    // ==========================================
+    // EXAM TIMER WITH PAUSE AND RESUME
+    // ==========================================
+
+    var timer = document.getElementById("timer");
+    var bar = document.getElementById("meter-bar");
+    var timeUp = document.getElementById("time-up");
+
+    var remainingMs = timer
+        ? parseInt(timer.dataset.remaining, 10) * 1000
+        : 0;
+
+    var total = timer
+        ? parseInt(timer.dataset.total, 10)
+        : 0;
+
+    var endTime = 0;
+    var timerInterval = null;
+    var isPaused = false;
+    var isTimeUp = false;
+
+    var pad = function (n) {
+        return String(n).padStart(2, "0");
+    };
+
+    async function terminateExam() {
+    if (examTerminated) return;
+
+    examTerminated = true;
+    pauseTimer();
+
+    document.querySelectorAll("#exam-form input, #exam-form textarea, #exam-form button")
+        .forEach(element => element.disabled = true);
+
+    try {
+        if (typeof window.submitExam !== "function") {
+            throw new Error("Exam submission is not integrated yet.");
+        }
+
+        await window.submitExam({ automatic: true });
+
+        window.location.href = "/";
+    } catch (error) {
+        console.error("Automatic submission failed:", error);
+        alert("Your exam was terminated, but automatic submission failed. Please contact your instructor.");
+    }
+}
+
+    function updateTimer() {
+        if (!timer || isPaused || isTimeUp) return;
+
+        remainingMs = Math.max(0, endTime - performance.now());
+
+        var left = Math.ceil(remainingMs / 1000);
+
+        var h = Math.floor(left / 3600);
+        var m = Math.floor((left % 3600) / 60);
+        var s = left % 60;
+
+        timer.textContent =
+            (h ? h + ":" : "") + pad(m) + ":" + pad(s);
+
+        timer.classList.toggle("low", left <= 300);
+
+        if (bar && total) {
+            bar.style.width =
+                Math.min(100, (left / total) * 100) + "%";
+        }
+
+        if (left <= 0) {
+            isTimeUp = true;
+            clearInterval(timerInterval);
+
+            if (timeUp) {
+                timeUp.hidden = false;
+            }
+        }
+    }
+
+    function startTimer() {
+        if (!timer || isTimeUp) return;
+
+        isPaused = false;
+        endTime = performance.now() + remainingMs;
+
+        clearInterval(timerInterval);
+
+        updateTimer();
+
+        timerInterval = setInterval(updateTimer, 250);
+    }
+
+    function pauseTimer() {
+        if (!timer || isPaused || isTimeUp) return;
+
+        remainingMs = Math.max(
+            0,
+            endTime - performance.now()
+        );
+
+        isPaused = true;
+
+        clearInterval(timerInterval);
+        timerInterval = null;
+
+        updateTimerDisplayPaused();
+    }
+
+    function updateTimerDisplayPaused() {
+        if (!timer) return;
+
+        var left = Math.ceil(remainingMs / 1000);
+
+        var h = Math.floor(left / 3600);
+        var m = Math.floor((left % 3600) / 60);
+        var s = left % 60;
+
+        timer.textContent =
+            (h ? h + ":" : "") + pad(m) + ":" + pad(s);
+    }
+
+    startTimer();
+
+
+    // ==========================================
+    // ANTI-CHEAT DETECTION - 3 VIOLATION LIMIT
+    // ==========================================
+
+    var antiCheatDialog = document.getElementById("anti-cheat-dialog");
+    var resumeButton = document.getElementById("resume-exam");
+    var violationCount = document.getElementById("violation-count");
+    var antiCheatTitle = document.getElementById("anti-cheat-title");
+    var antiCheatMessage = document.getElementById("anti-cheat-message");
+    var antiCheatWarning = document.getElementById("anti-cheat-warning");
+    var examForm = document.getElementById("exam-form");
+
+    var violationTotal = 0;
+    var MAX_VIOLATIONS = 3;
+    var examPaused = false;
+    var examTerminated = false;
+    var submissionStarted = false;
+    var wasFullscreen = !!document.fullscreenElement;
+
+    function lockExam() {
+        examTerminated = true;
+        examPaused = true;
+
+        pauseTimer();
+
+        // Prevent further changes to answers.
+        if (examForm) {
+            examForm.querySelectorAll("input, textarea, select")
+                .forEach(function (field) {
+                    field.disabled = true;
+                });
+        }
+
+        // Disable manual submission button.
+        var openBtn = document.getElementById("open-submit");
+        if (openBtn) {
+            openBtn.disabled = true;
+        }
+
+        resumeButton.hidden = true;
+    }
+
+    function autoSubmitExam() {
+        if (submissionStarted) return;
+
+        submissionStarted = true;
+        lockExam();
+
+        antiCheatTitle.textContent = "Examination Terminated";
+        antiCheatMessage.textContent =
+            "You have reached the maximum of 3 violations.";
+
+        antiCheatWarning.textContent =
+            "Your examination has been locked. Automatic submission is being processed.";
+
+        /*
+         * Submission integration is not implemented yet.
+         * Connect the confirmed Django/API submission function here.
+         */
+        if (typeof window.submitExam === "function") {
+            window.submitExam({ automatic: true });
+        } else {
+            antiCheatWarning.textContent =
+                "The exam is locked, but automatic submission is not connected yet. " +
+                "Please contact your instructor.";
+        }
+
+        if (!antiCheatDialog.open) {
+            antiCheatDialog.showModal();
+        }
+    }
+
+    function pauseExam(reason) {
+        if (examTerminated || examPaused || isTimeUp) return;
+
+        violationTotal++;
+
+        pauseTimer();
+        examPaused = true;
+
+        violationCount.textContent = violationTotal;
+
+        if (violationTotal >= MAX_VIOLATIONS) {
+            autoSubmitExam();
+            return;
+        }
+
+        antiCheatTitle.textContent = "Examination Paused";
+        antiCheatMessage.textContent = reason;
+
+        antiCheatWarning.textContent =
+            "You may resume the examination. Another violation will count toward the limit.";
+
+        resumeButton.hidden = false;
+
+        if (!antiCheatDialog.open) {
+            antiCheatDialog.showModal();
+        }
+    }
+
+    function resumeExam() {
+        if (examTerminated || !examPaused) return;
+
+        examPaused = false;
+        antiCheatDialog.close();
+
+        startTimer();
+    }
+
+    // Detect switching to another browser tab.
+    document.addEventListener("visibilitychange", function () {
+        if (document.hidden) {
+            pauseExam(
+                "You switched away from the examination tab. " +
+                "Your examination timer has been paused."
+            );
+        }
+    });
+
+    // Detect exiting fullscreen.
+    document.addEventListener("fullscreenchange", function () {
+        if (wasFullscreen && !document.fullscreenElement) {
+            pauseExam(
+                "You exited fullscreen mode. " +
+                "Your examination timer has been paused."
+            );
+        }
+
+        wasFullscreen = !!document.fullscreenElement;
+    });
+
+    // Prevent dismissing the warning without resuming.
+    antiCheatDialog.addEventListener("cancel", function (event) {
+        event.preventDefault();
+    });
+
+    resumeButton.addEventListener("click", resumeExam);
+
+    // Prevent interaction after the third violation.
+    if (examForm) {
+        examForm.addEventListener("input", function (event) {
+            if (examTerminated) {
+                event.preventDefault();
+            }
+        });
+    }
+
+
+    // ==========================================
+    // AUTOSAVE STATUS
+    // ==========================================
+
+    var statusEl = document.getElementById("save-status");
+
+    var labels = {
+        saving: "Saving…",
+        saved: "Saved",
+        error: "Unable to save"
+    };
+
+    window.setSaveStatus = function (state) {
+        statusEl.dataset.state = state;
+        statusEl.textContent =
+            labels[state] || statusEl.textContent;
+    };
+
+
+    // ==========================================
+    // SUBMIT CONFIRMATION
+    // ==========================================
+
+    var openBtn = document.getElementById("open-submit");
+    var submitDialog = document.getElementById("submit-dialog");
+
+    openBtn.addEventListener("click", function () {
+        if (examPaused || isTimeUp) return;
+
+        if (typeof submitDialog.showModal === "function") {
+            submitDialog.showModal();
+        }
+    });
+
+    document.getElementById("cancel-submit")
+        .addEventListener("click", function () {
+            submitDialog.close();
+        });
+
+})();
+</script>
+
+{% endblock %}
