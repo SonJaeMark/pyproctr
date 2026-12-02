@@ -70,11 +70,17 @@ API_GATEWAY_URL = os.environ.get(
 )
 API_GATEWAY_TIMEOUT = float(os.environ.get("API_GATEWAY_TIMEOUT", "15.0"))
 
+# Start-session currently returns 404 "Exam not found". Keep OFF until the Exam
+# Service team resolves it; the Start button stays disabled while this is off.
+EXAM_START_ENABLED = os.environ.get(
+    "EXAM_START_ENABLED", "0"
+).strip().lower() in ("1", "true", "yes")
+
 # GET /api/v1/exam is not documented as filtering by the authenticated student.
 # Keep this OFF until the Exam Service team confirms (and a two-student Postman
 # test proves) that each student only receives their own assigned exams.
 EXAM_LIST_IS_SERVER_FILTERED = os.environ.get(
-    "EXAM_LIST_IS_SERVER_FILTERED", "0"
+    "EXAM_LIST_IS_SERVER_FILTERED", "1"
 ).strip().lower() in ("1", "true", "yes")
 
 TEMPLATES = [

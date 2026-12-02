@@ -1,0 +1,111 @@
+{% extends "student/base.html" %}
+{% block title %}{{ attempt.title }} · PyProctor{% endblock %}
+{% block extra_css %}
+    .exam-top { position: sticky; top: 0; z-index: 5; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); padding: 1rem 1.25rem; margin-bottom: 1rem; }
+    .exam-top-row { display: flex; justify-content: space-between; align-items: center; gap: 1rem; flex-wrap: wrap; }
+    .exam-top h1 { margin: 0; font-size: 1.25rem; }
+    .timer-box { text-align: right; }
+    .timer-label { font-size: 0.78rem; color: var(--muted); }
+    #timer { font-size: 1.6rem; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--blue-700); }
+    #timer.low { color: var(--err-ink); }
+    .meter { height: 6px; background: var(--line); border-radius: 999px; overflow: hidden; margin-top: 0.75rem; }
+    .meter > span { display: block; height: 100%; width: 100%; background: var(--blue-600); }
+    .save-status { font-size: 0.88rem; margin-top: 0.6rem; color: var(--muted); }
+    .save-status[data-state="saved"] { color: var(--ok-ink); }
+    .save-status[data-state="error"] { color: var(--err-ink); }
+    fieldset.question { border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); box-shadow: var(--shadow); padding: 1rem 1.25rem 1.25rem; margin: 0 0 1rem; }
+    fieldset.question legend { font-weight: 600; padding: 0 0.4rem; max-width: 100%; }
+    .q-number { color: var(--blue-700); }
+    .choices { display: grid; gap: 0.5rem; margin-top: 0.5rem; }
+    .choice { display: flex; gap: 0.65rem; align-items: flex-start; padding: 0.6rem 0.75rem; border: 1px solid var(--line); border-radius: 8px; cursor: pointer; }
+    .choice:hover { background: var(--blue-50); }
+    .choice input { margin-top: 0.3rem; }
+    .text-answer, .essay-answer { width: 100%; margin-top: 0.5rem; padding: 0.65rem 0.75rem; border: 1px solid #cbd5e1; border-radius: 8px; font: inherit; }
+    .essay-answer { resize: vertical; }
+    .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+    .submit-bar { display: flex; align-items: center; gap: 1rem; flex-wrap: wrap; margin-top: 1.5rem; }
+    .submit-bar .note { color: var(--muted); font-size: 0.92rem; }
+{% endblock %}
+{% block content %}
+  <section class="exam-top" aria-label="Examination status">
+    <div class="exam-top-row">
+      <h1>{{ attempt.title }}</h1>
+      <div class="timer-box">
+        <div class="timer-label">Time remaining</div>
+        {% if remaining_seconds is not None %}
+          <div id="timer" role="timer" data-remaining="{{ remaining_seconds }}"{% if total_seconds %} data-total="{{ total_seconds }}"{% endif %}>--:--</div>
+        {% else %}
+          <div id="timer-unavailable" class="note">Timer unavailable</div>
+        {% endif %}
+      </div>
+    </div>
+    {% if remaining_seconds is not None and total_seconds %}<div class="meter" aria-hidden="true"><span id="meter-bar"></span></div>{% endif %}
+    <p class="save-status" id="save-status" data-state="idle" aria-live="polite">Autosave is not connected yet. Your answers are not being saved.</p>
+    <p id="time-up" class="alert alert-error" role="alert" hidden style="margin:0.75rem 0 0;">Time is up.</p>
+  </section>
+
+  <form id="exam-form" onsubmit="return false;">
+    {% if questions %}
+      {% for question in questions %}{% include "student/_question.html" %}{% endfor %}
+    {% else %}
+      <div class="alert alert-warn">The examination questions are not available yet. They will appear here once the Exam Service provides them.</div>
+    {% endif %}
+
+    <div class="submit-bar">
+      <button type="button" class="btn btn-primary" id="open-submit"{% if not submit_enabled %} disabled{% endif %}>Submit Examination</button>
+      {% if not submit_enabled %}<span class="note">Submission is not available yet.</span>{% endif %}
+    </div>
+  </form>
+
+  <dialog id="submit-dialog" aria-labelledby="submit-title">
+    <h2 id="submit-title">Submit your examination?</h2>
+    <p>Submitting will finalize your answers. You will not be able to change them afterwards.</p>
+    <div class="dialog-actions">
+      <button type="button" class="btn btn-quiet" id="cancel-submit">Keep working</button>
+      <button type="button" class="btn btn-primary" id="confirm-submit" disabled>Yes, submit</button>
+    </div>
+  </dialog>
+{% endblock %}
+{% block scripts %}
+<script>
+  (function () {
+    // Countdown
+    var timer = document.getElementById("timer");
+    if (timer) {
+      var remaining = parseInt(timer.dataset.remaining, 10);
+      var total = parseInt(timer.dataset.total, 10);
+      var bar = document.getElementById("meter-bar");
+      var end = performance.now() + remaining * 1000;
+      var pad = function (n) { return String(n).padStart(2, "0"); };
+      var tick = function () {
+        var left = Math.max(0, Math.round((end - performance.now()) / 1000));
+        var h = Math.floor(left / 3600), m = Math.floor((left % 3600) / 60), s = left % 60;
+        timer.textContent = (h ? h + ":" : "") + pad(m) + ":" + pad(s);
+        timer.classList.toggle("low", left <= 300);
+        if (bar && total) { bar.style.width = Math.min(100, (left / total) * 100) + "%"; }
+        if (left === 0) { document.getElementById("time-up").hidden = false; return; }
+        setTimeout(tick, 500);
+      };
+      tick();
+    }
+
+    // Autosave status indicator. States: idle | saving | saved | error.
+    // It only ever says "Saved" from setSaveStatus("saved"), which must be
+    // called after the Exam Service confirms success. Nothing calls it yet.
+    var statusEl = document.getElementById("save-status");
+    var labels = { saving: "Saving…", saved: "Saved", error: "Unable to save" };
+    window.setSaveStatus = function (state) {
+      statusEl.dataset.state = state;
+      statusEl.textContent = labels[state] || statusEl.textContent;
+    };
+
+    // Submit confirmation dialog
+    var openBtn = document.getElementById("open-submit");
+    var dlg = document.getElementById("submit-dialog");
+    openBtn.addEventListener("click", function () {
+      if (typeof dlg.showModal === "function") { dlg.showModal(); }
+    });
+    document.getElementById("cancel-submit").addEventListener("click", function () { dlg.close(); });
+  })();
+</script>
+{% endblock %}

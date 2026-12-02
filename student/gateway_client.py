@@ -1,5 +1,6 @@
 import gzip
 import json
+from urllib.parse import quote
 
 import requests
 from django.conf import settings
@@ -173,4 +174,31 @@ def list_exams(access_token: str) -> tuple[int, list | None]:
 
     if resp.status_code == 200:
         return 200, _parse_json_safe(resp, expect=list)
+    return resp.status_code, None
+
+
+def start_exam_session(
+    access_token: str, exam_id: str, student_id: str
+) -> tuple[int, dict | None]:
+    """POST /api/v1/exam/{examId}/sessions/start  (body: {"studentId": ...}).
+
+    Follows the documented contract. Currently returns 404 "Exam not found" in
+    Postman, so the view keeps this behind EXAM_START_ENABLED until the Exam
+    Service team explains why.
+    """
+    try:
+        resp = requests.post(
+            _gateway_url(f"/api/v1/exam/{quote(exam_id, safe='')}/sessions/start"),
+            json={"studentId": student_id},
+            headers={
+                "Authorization": f"Bearer {access_token}",
+                "Accept": "application/json",
+            },
+            timeout=settings.API_GATEWAY_TIMEOUT,
+        )
+    except requests.RequestException as exc:
+        raise GatewayError("Unable to reach the examination service.") from exc
+
+    if resp.status_code in (200, 201):
+        return resp.status_code, _parse_json_safe(resp)
     return resp.status_code, None

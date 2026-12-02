@@ -1,0 +1,25 @@
+{% comment %} Reusable question block. Expects `question` = the page's own view-model:
+   {id, number, text, type, choices: [{id, text}]}.
+   The mapping from the Exam Service response to this shape is NOT written yet,
+   because the question-retrieval endpoint and its response are unconfirmed. {% endcomment %}
+<fieldset class="question" data-question-id="{{ question.id }}" data-question-type="{{ question.type }}">
+  <legend><span class="q-number">{{ question.number }}.</span> {{ question.text }}</legend>
+  {% if question.type == "MULTIPLE_CHOICE" or question.type == "TRUE_FALSE" %}
+    <div class="choices">
+      {% for choice in question.choices %}
+        <label class="choice">
+          <input type="radio" name="q_{{ question.id }}" value="{{ choice.id }}" />
+          <span>{{ choice.text }}</span>
+        </label>
+      {% endfor %}
+    </div>
+  {% elif question.type == "IDENTIFICATION" %}
+    <label class="sr-only" for="q_{{ question.id }}">Your answer</label>
+    <input class="text-answer" type="text" id="q_{{ question.id }}" name="q_{{ question.id }}" autocomplete="off" />
+  {% elif question.type == "ESSAY" %}
+    <label class="sr-only" for="q_{{ question.id }}">Your answer</label>
+    <textarea class="essay-answer" id="q_{{ question.id }}" name="q_{{ question.id }}" rows="7"></textarea>
+  {% else %}
+    <p class="alert alert-warn">This question type is not supported by the portal yet.</p>
+  {% endif %}
+</fieldset>

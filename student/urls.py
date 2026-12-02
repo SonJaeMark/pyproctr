@@ -10,5 +10,13 @@ urlpatterns = [
     path("", views.login_page, name="login_page"),
     path("login/", views.login_page, name="login_page_alt"),
     path("landing/", views.landing_page, name="landing_page"),
+    path("exams/<str:exam_id>/", views.exam_detail, name="exam_detail"),
+    path("exams/<str:exam_id>/start/", views.start_exam, name="start_exam"),
+    path("sessions/<str:attempt_id>/", views.exam_session, name="exam_session"),
+    path(
+        "sessions/<str:attempt_id>/submitted/",
+        views.exam_submitted,
+        name="exam_submitted",
+    ),
     path("logout/", views.logout_view, name="logout"),
 ]
