@@ -202,3 +202,26 @@ def start_exam_session(
     if resp.status_code in (200, 201):
         return resp.status_code, _parse_json_safe(resp)
     return resp.status_code, None
+
+
+def get_exam_questions(access_token: str, exam_id: str) -> tuple[int, list | None]:
+    """GET /api/v1/exam/{examId}/questions with the student's bearer token.
+
+    Only the POST on this path is in the API docs, so the GET response shape is
+    not documented. The caller validates it and reports anything unexpected.
+    """
+    try:
+        resp = requests.get(
+            _gateway_url(f"/api/v1/exam/{quote(exam_id, safe='')}/questions"),
+            headers={
+                "Authorization": f"Bearer {access_token}",
+                "Accept": "application/json",
+            },
+            timeout=settings.API_GATEWAY_TIMEOUT,
+        )
+    except requests.RequestException as exc:
+        raise GatewayError("Unable to load the examination questions from the gateway.") from exc
+
+    if resp.status_code == 200:
+        return 200, _parse_json_safe(resp, expect=list)
+    return resp.status_code, None
