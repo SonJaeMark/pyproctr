@@ -1,0 +1,85 @@
+{% extends "student/base.html" %}
+{% block title %}{{ exam.title }} · PyProctor{% endblock %}
+{% block nav_exams_current %}aria-current="page"{% endblock %}
+{% block extra_css %}
+    .back { display: inline-block; margin-bottom: 1rem; font-size: 0.92rem; text-decoration: none; }
+    .head { display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; margin-bottom: 1.25rem; }
+    .head h1 { margin: 0; }
+    .block-title { margin-top: 1.5rem; }
+    .prose { white-space: pre-line; margin: 0; }
+    ul.reminders { margin: 0; padding-left: 1.2rem; color: var(--muted); }
+    ul.reminders li + li { margin-top: 0.35rem; }
+    .start-panel { display: flex; align-items: center; gap: 1rem; flex-wrap: wrap; }
+    .start-panel .note { color: var(--muted); font-size: 0.92rem; }
+{% endblock %}
+{% block content %}
+  <a class="back" href="{% url 'student:landing_page' %}">&larr; Back to my examinations</a>
+
+  {% if action_error %}<div class="alert alert-error" role="alert">{{ action_error }}{% if resume_url %} <a href="{{ resume_url }}">Continue to your examination</a>{% endif %}</div>{% endif %}
+
+  <section class="card">
+    <div class="head">
+      <h1>{{ exam.title }}</h1>
+      <span class="badge badge-{{ exam.availability }}">{% if exam.availability == "open" %}Open{% elif exam.availability == "upcoming" %}Not yet open{% elif exam.availability == "closed" %}Closed{% else %}Status unknown{% endif %}</span>
+    </div>
+    <dl class="meta">
+      {% if exam.duration %}<div><dt>Duration</dt><dd>{{ exam.duration }} minutes</dd></div>{% endif %}
+      {% if exam.start %}<div><dt>Starts</dt><dd><time data-local datetime="{{ exam.start|date:'c' }}">{{ exam.start|date:"M j, Y H:i" }} UTC</time></dd></div>{% endif %}
+      {% if exam.end %}<div><dt>Ends</dt><dd><time data-local datetime="{{ exam.end|date:'c' }}">{{ exam.end|date:"M j, Y H:i" }} UTC</time></dd></div>{% endif %}
+    </dl>
+
+    {% if exam.description %}
+      <h2 class="block-title">About this examination</h2>
+      <p class="prose">{{ exam.description }}</p>
+    {% endif %}
+    {% if exam.instruction %}
+      <h2 class="block-title">Instructions</h2>
+      <p class="prose">{{ exam.instruction }}</p>
+    {% endif %}
+  </section>
+
+  <section class="card">
+    <h2>Before you begin</h2>
+    <ul class="reminders">
+      <li>Submitting the examination finalizes your answers. You will not be able to change them afterwards.</li>
+      <li>Your answers are saved only when the page shows “Saved”.</li>
+    </ul>
+  </section>
+
+  <section class="card start-panel">
+    {% if start_block_reason %}
+      <button type="button" class="btn btn-primary" disabled>Start Examination</button>
+      <span class="note">{{ start_block_reason }}</span>
+    {% else %}
+      <button type="button" class="btn btn-primary" id="open-start">Start Examination</button>
+    {% endif %}
+  </section>
+
+  {% if not start_block_reason %}
+  <dialog id="start-dialog" aria-labelledby="start-title">
+    <h2 id="start-title">Start this examination?</h2>
+    <p>You are about to start “{{ exam.title }}”.{% if exam.duration %} You will have {{ exam.duration }} minutes.{% endif %} Your examination session will be created and the countdown will begin.</p>
+    <form method="post" action="{% url 'student:start_exam' exam.exam_id %}" class="dialog-actions">
+      {% csrf_token %}
+      <button type="button" class="btn btn-quiet" id="cancel-start">Cancel</button>
+      <button type="submit" class="btn btn-primary">Yes, start now</button>
+    </form>
+  </dialog>
+  {% endif %}
+{% endblock %}
+{% block scripts %}
+{% if not start_block_reason %}
+<script>
+  (function () {
+    var dlg = document.getElementById("start-dialog");
+    var form = dlg.querySelector("form");
+    document.getElementById("open-start").addEventListener("click", function () {
+      if (typeof dlg.showModal === "function") { dlg.showModal(); }
+      else if (window.confirm("Start this examination now?")) { form.submit(); }
+    });
+    document.getElementById("cancel-start").addEventListener("click", function () { dlg.close(); });
+    form.addEventListener("submit", function () { form.querySelector("[type=submit]").disabled = true; });
+  })();
+</script>
+{% endif %}
+{% endblock %}

@@ -1,9 +1,11 @@
+import logging
 import re
 import time
 
 from django.conf import settings
 from django.http import Http404, JsonResponse
 from django.shortcuts import redirect, render
+from django.urls import reverse
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 from django.views.decorators.http import require_POST
@@ -12,6 +14,7 @@ from django.views.decorators.http import require_POST
 from .gateway_client import (
     GatewayError,
     get_current_user,
+    get_exam_questions,
     list_exams,
     login_student,
     logout_session,
@@ -215,17 +218,78 @@ def _start_block_reason(exam):
     return None
 
 
-def _render_detail(request, profile, exam, action_error=None):
+def _render_detail(request, profile, exam, action_error=None, resume_url=None):
     return render(
         request,
-        "student/exam_session.html",
+        "student/exam_detail.html",
         {
             "profile": profile,
             "exam": exam,
             "start_block_reason": _start_block_reason(exam),
             "action_error": action_error,
+            "resume_url": resume_url,
         },
     )
+
+
+_logger = logging.getLogger(__name__)
+_CHOICE_TYPES = ("MULTIPLE_CHOICE", "TRUE_FALSE")
+
+
+def _map_questions(raw: list) -> list[dict]:
+    """Map the Exam Service questions to the shape question_block.html expects:
+    {id, number, text, type, choices: [{id, text}]}.
+
+    Only the fields you listed are read (questionId, orderNumber, questionText,
+    questionType, choiceId, choiceText); anything else (e.g. isCorrect) is
+    dropped on purpose. Choices are read from the `choices` key, the name used
+    by the documented POST payload. A response that does not fit raises
+    ValueError instead of rendering a half-empty exam.
+    """
+    questions = []
+    for item in raw:
+        if not isinstance(item, dict):
+            raise ValueError("question is not an object")
+        qid, text, qtype = item.get("questionId"), item.get("questionText"), item.get("questionType")
+        number = item.get("orderNumber")
+        if not all(isinstance(v, str) and v for v in (qid, text, qtype)):
+            raise ValueError("missing questionId, questionText or questionType")
+        if isinstance(number, bool) or not isinstance(number, int):
+            raise ValueError(f"question {qid} has no integer orderNumber")
+
+        choices = []
+        if qtype in _CHOICE_TYPES:
+            raw_choices = item.get("choices")
+            if not isinstance(raw_choices, list) or not raw_choices:
+                raise ValueError(f"question {qid} has no choices list")
+            for choice in raw_choices:
+                if (
+                    not isinstance(choice, dict)
+                    or not isinstance(choice.get("choiceId"), str)
+                    or not isinstance(choice.get("choiceText"), str)
+                ):
+                    raise ValueError(f"question {qid} has a choice without choiceId/choiceText")
+                choices.append({"id": choice["choiceId"], "text": choice["choiceText"]})
+
+        questions.append({"id": qid, "number": number, "text": text, "type": qtype, "choices": choices})
+
+    questions.sort(key=lambda q: q["number"])
+    return questions
+
+
+def _load_questions(access_token, exam_id):
+    """Fetch and map the questions. Returns (questions, None) or (None, message)."""
+    try:
+        status_code, raw = get_exam_questions(access_token, exam_id)
+    except GatewayError as exc:
+        return None, str(exc)
+    if status_code != 200 or raw is None:
+        return None, f"The examination questions could not be loaded (HTTP {status_code})."
+    try:
+        return _map_questions(raw), None
+    except ValueError as exc:
+        _logger.warning("Unexpected questions response for %s: %s", exam_id, exc)
+        return None, "The examination questions could not be read. Please contact your instructor."
 
 
 def exam_detail(request, exam_id):
@@ -286,6 +350,18 @@ def start_exam(request, exam_id):
         if isinstance(time_remaining, (int, float)) and time_remaining >= 0
         else None,
     }
+
+    # The session now exists on the server, so keep `attempt` above even if the
+    # questions fail: the student can still open it, and sees the error.
+    questions, questions_error = _load_questions(access_token, exam["exam_id"])
+    if questions_error:
+        return _render_detail(
+            request,
+            profile,
+            exam,
+            action_error=f"Your examination has started, but it could not be opened. {questions_error}",
+            resume_url=reverse("student:exam_session", args=[attempt_id]),
+        )
     return redirect("student:exam_session", attempt_id=attempt_id)
 
 
@@ -302,6 +378,10 @@ def exam_session(request, attempt_id):
     remaining = max(0, deadline - int(time.time())) if deadline is not None else None
     total = attempt["duration"] * 60 if isinstance(attempt.get("duration"), (int, float)) else None
 
+    # Fetched here (not kept in the session): signed-cookie sessions hold ~4 KB,
+    # which a real question list can exceed and silently log the student out.
+    questions, questions_error = _load_questions(access_token, attempt["exam_id"])
+
     return render(
         request,
         "student/exam_session.html",
@@ -310,10 +390,10 @@ def exam_session(request, attempt_id):
             "attempt": attempt,
             "remaining_seconds": remaining,
             "total_seconds": total,
-            # Pending integrations (see README of this change): question
-            # retrieval has no endpoint, autosave payload is unverified (400),
+            # Pending integrations: autosave payload is unverified (400),
             # submit request body is not final.
-            "questions": [],
+            "questions": questions or [],
+            "questions_error": questions_error,
             "submit_enabled": SUBMIT_INTEGRATED,
         },
     )

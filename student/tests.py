@@ -277,6 +277,7 @@ class StartExamTests(_LoggedIn, TestCase):
         self._login_session()
         self.assertEqual(self.client.get(self.URL("exm_open")).status_code, 405)
 
+    @patch("student.views.get_exam_questions", return_value=(200, []))
     @patch("student.views.start_exam_session")
     def test_success_stores_attempt_and_redirects(self, mock_start, *_):
         mock_start.return_value = (201, {"attemptId": "att_1", "timeRemaining": 3600})
@@ -324,6 +325,7 @@ class StartExamTests(_LoggedIn, TestCase):
         self.assertContains(r, "not available yet")
 
 
+@patch("student.views.get_exam_questions", return_value=(200, []))
 @patch("student.views.get_current_user", return_value=(200, STUDENT))
 class ExamSessionAndSubmittedTests(_LoggedIn, TestCase):
     ATTEMPT = {"attempt_id": "att_1", "exam_id": "exm_open", "title": "Open Exam",
@@ -368,7 +370,7 @@ class QuestionPartialTests(TestCase):
 
     def _render(self, **q):
         base = {"id": "x1", "number": 1, "text": "T?", "choices": []}
-        return render_to_string("student/_question.html", {"question": {**base, **q}})
+        return render_to_string("student/question_block.html", {"question": {**base, **q}})
 
     def test_choice_types_use_radios(self):
         html = self._render(type="MULTIPLE_CHOICE", choices=[{"id": "a", "text": "A"}, {"id": "b", "text": "B"}])
@@ -431,3 +433,154 @@ class ExamOrderingTests(TestCase):
         from student.views import _prepare_exams
 
         self.assertEqual(_prepare_exams([{**OPEN_EXAM, "examId": "a/b"}, {**OPEN_EXAM, "examId": 5}]), [])
+
+
+# ---------------------------------------------------------------------------
+# Question retrieval (GET /api/v1/exam/{examId}/questions)
+# ---------------------------------------------------------------------------
+from student.views import _map_questions
+
+# Shape = the fields named in the task, with choices under `choices`.
+RAW_QUESTIONS = [
+    {"questionId": "qst_2", "orderNumber": 2, "questionText": "Capital?", "questionType": "IDENTIFICATION"},
+    {
+        "questionId": "qst_1", "orderNumber": 1, "questionText": "Stateless?", "questionType": "MULTIPLE_CHOICE",
+        "choices": [
+            {"choiceId": "chc_a", "choiceText": "HTTP", "isCorrect": True},
+            {"choiceId": "chc_b", "choiceText": "FTP", "isCorrect": False},
+        ],
+    },
+]
+
+
+class MapQuestionsTests(TestCase):
+    def test_maps_named_fields_and_sorts_by_order_number(self):
+        mapped = _map_questions(RAW_QUESTIONS)
+        self.assertEqual([q["number"] for q in mapped], [1, 2])
+        first = mapped[0]
+        self.assertEqual(
+            (first["id"], first["number"], first["text"], first["type"]),
+            ("qst_1", 1, "Stateless?", "MULTIPLE_CHOICE"),
+        )
+        self.assertEqual(first["choices"], [{"id": "chc_a", "text": "HTTP"}, {"id": "chc_b", "text": "FTP"}])
+        self.assertEqual(mapped[1]["choices"], [])
+
+    def test_answer_key_is_never_passed_to_the_page(self):
+        self.assertNotIn("isCorrect", str(_map_questions(RAW_QUESTIONS)))
+
+    def test_bad_shapes_raise_instead_of_rendering_half_a_question(self):
+        bad = [
+            ["not an object"],
+            [{**RAW_QUESTIONS[0], "questionId": None}],
+            [{**RAW_QUESTIONS[0], "orderNumber": "1"}],
+            [{**RAW_QUESTIONS[1], "choices": []}],
+            [{**RAW_QUESTIONS[1], "choices": [{"choiceId": "x"}]}],
+        ]
+        for raw in bad:
+            with self.assertRaises(ValueError, msg=raw):
+                _map_questions(raw)
+
+
+@override_settings(EXAM_LIST_IS_SERVER_FILTERED=True, EXAM_START_ENABLED=True)
+@patch("student.views.list_exams", return_value=(200, ALL))
+@patch("student.views.get_current_user", return_value=(200, STUDENT))
+class StartExamQuestionsTests(_LoggedIn, TestCase):
+    URL = staticmethod(lambda eid: reverse("student:start_exam", args=[eid]))
+    STARTED = (201, {"attemptId": "att_1", "timeRemaining": 3600})
+
+    @patch("student.views.get_exam_questions", return_value=(200, RAW_QUESTIONS))
+    @patch("student.views.start_exam_session", return_value=STARTED)
+    def test_questions_are_fetched_after_start_with_the_students_token(self, _start, mock_q, *_):
+        self._login_session()
+        r = self.client.post(self.URL("exm_open"))
+        mock_q.assert_called_once_with("tok", "exm_open")
+        self.assertRedirects(r, reverse("student:exam_session", args=["att_1"]), fetch_redirect_response=False)
+
+    @patch("student.views.get_exam_questions")
+    @patch("student.views.start_exam_session", return_value=(404, None))
+    def test_questions_not_requested_when_start_fails(self, _start, mock_q, *_):
+        self._login_session()
+        self.client.post(self.URL("exm_open"))
+        mock_q.assert_not_called()
+
+    def _assert_visible_error_no_redirect(self, r):
+        self.assertEqual(r.status_code, 200)  # rendered, not redirected
+        self.assertContains(r, "could not be opened")
+        self.assertContains(r, reverse("student:exam_session", args=["att_1"]))  # resume link
+        self.assertEqual(self.client.session["attempt"]["attempt_id"], "att_1")
+
+    @patch("student.views.get_exam_questions", return_value=(404, None))
+    @patch("student.views.start_exam_session", return_value=STARTED)
+    def test_http_error_is_shown(self, _start, _q, *_):
+        self._login_session()
+        r = self.client.post(self.URL("exm_open"))
+        self._assert_visible_error_no_redirect(r)
+        self.assertContains(r, "HTTP 404")
+
+    @patch("student.views.get_exam_questions", side_effect=GatewayError("gateway down"))
+    @patch("student.views.start_exam_session", return_value=STARTED)
+    def test_gateway_error_is_shown(self, _start, _q, *_):
+        self._login_session()
+        r = self.client.post(self.URL("exm_open"))
+        self._assert_visible_error_no_redirect(r)
+        self.assertContains(r, "gateway down")
+
+    @patch("student.views.get_exam_questions", return_value=(200, [{"questionId": "q"}]))
+    @patch("student.views.start_exam_session", return_value=STARTED)
+    def test_unexpected_format_is_shown(self, _start, _q, *_):
+        self._login_session()
+        r = self.client.post(self.URL("exm_open"))
+        self._assert_visible_error_no_redirect(r)
+        self.assertContains(r, "could not be read")
+
+
+@patch("student.views.get_current_user", return_value=(200, STUDENT))
+class SessionPageQuestionsTests(_LoggedIn, TestCase):
+    ATTEMPT = {"attempt_id": "att_1", "exam_id": "exm_open", "title": "Open Exam",
+               "duration": 60, "deadline": 4102444800}
+
+    @patch("student.views.get_exam_questions", return_value=(200, RAW_QUESTIONS))
+    def test_questions_render_in_order_with_choices_and_timer_kept(self, mock_q, _me):
+        self._login_session(attempt=self.ATTEMPT)
+        r = self.client.get(reverse("student:exam_session", args=["att_1"]))
+        mock_q.assert_called_once_with("tok", "exm_open")
+        html = r.content.decode()
+        self.assertLess(html.index("Stateless?"), html.index("Capital?"))
+        self.assertIn('value="chc_a"', html)
+        self.assertIn('name="q_qst_2"', html)
+        self.assertContains(r, 'role="timer"')
+        self.assertNotContains(r, "isCorrect")
+        self.assertNotContains(r, "questions are not available yet")
+
+    @patch("student.views.get_exam_questions", return_value=(500, None))
+    def test_question_error_is_shown_not_the_pending_message(self, _q, _me):
+        self._login_session(attempt=self.ATTEMPT)
+        r = self.client.get(reverse("student:exam_session", args=["att_1"]))
+        self.assertContains(r, "HTTP 500")
+        self.assertNotContains(r, "questions are not available yet")
+
+
+class QuestionsClientTests(TestCase):
+    def _resp(self, status, body):
+        import json as _json
+        from requests import Response
+        r = Response(); r.status_code = status; r._content = _json.dumps(body).encode()
+        return r
+
+    @patch("student.gateway_client.requests.get")
+    def test_gets_documented_path_with_bearer_token(self, mock_get):
+        from student.gateway_client import get_exam_questions
+        mock_get.return_value = self._resp(200, RAW_QUESTIONS)
+        self.assertEqual(get_exam_questions("tok", "exm_e34f35"), (200, RAW_QUESTIONS))
+        args, kwargs = mock_get.call_args
+        self.assertTrue(args[0].endswith("/api/v1/exam/exm_e34f35/questions"))
+        self.assertEqual(kwargs["headers"]["Authorization"], "Bearer tok")
+
+    @patch("student.gateway_client.requests.get")
+    def test_non_200_returns_status_and_object_body_is_rejected(self, mock_get):
+        from student.gateway_client import get_exam_questions
+        mock_get.return_value = self._resp(403, {"error": "no"})
+        self.assertEqual(get_exam_questions("tok", "exm_1"), (403, None))
+        mock_get.return_value = self._resp(200, {"questions": []})
+        with self.assertRaises(GatewayError):
+            get_exam_questions("tok", "exm_1")

@@ -86,7 +86,9 @@
 
   <form id="exam-form" onsubmit="return false;">
     {% if questions %}
-      {% for question in questions %}{% include "student/_question.html" %}{% endfor %}
+      {% for question in questions %}{% include "student/question_block.html" %}{% endfor %}
+    {% elif questions_error %}
+      <div class="alert alert-error" role="alert">{{ questions_error }}</div>
     {% else %}
       <div class="alert alert-warn">The examination questions are not available yet. They will appear here once the Exam Service provides them.</div>
     {% endif %}
