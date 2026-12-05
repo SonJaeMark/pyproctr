@@ -176,19 +176,15 @@ def list_exams(access_token: str) -> tuple[int, list | None]:
         return 200, _parse_json_safe(resp, expect=list)
     return resp.status_code, None
 
-
 def start_exam_session(
     access_token: str, exam_id: str, student_id: str
 ) -> tuple[int, dict | None]:
-    """POST /api/v1/exam/{examId}/sessions/start  (body: {"studentId": ...}).
-
-    Follows the documented contract. Currently returns 404 "Exam not found" in
-    Postman, so the view keeps this behind EXAM_START_ENABLED until the Exam
-    Service team explains why.
-    """
+    """POST /api/v1/exam/{examId}/sessions/start."""
     try:
         resp = requests.post(
-            _gateway_url(f"/api/v1/exam/{quote(exam_id, safe='')}/sessions/start"),
+            _gateway_url(
+                f"/api/v1/exam/{quote(exam_id, safe='')}/sessions/start"
+            ),
             json={"studentId": student_id},
             headers={
                 "Authorization": f"Bearer {access_token}",
@@ -197,22 +193,33 @@ def start_exam_session(
             timeout=settings.API_GATEWAY_TIMEOUT,
         )
     except requests.RequestException as exc:
-        raise GatewayError("Unable to reach the examination service.") from exc
+        raise GatewayError(
+            "Unable to reach the examination service."
+        ) from exc
 
     if resp.status_code in (200, 201):
         return resp.status_code, _parse_json_safe(resp)
-    return resp.status_code, None
 
+    # Preserve the Exam Service's actual error response.
+    try:
+        error_data = resp.json()
+        if isinstance(error_data, dict):
+            return resp.status_code, error_data
+        return resp.status_code, {"details": error_data}
+    except ValueError:
+        return resp.status_code, {
+            "message": resp.text.strip() or "No error details returned."
+        }
 
-def get_exam_questions(access_token: str, exam_id: str) -> tuple[int, list | None]:
-    """GET /api/v1/exam/{examId}/questions with the student's bearer token.
-
-    Only the POST on this path is in the API docs, so the GET response shape is
-    not documented. The caller validates it and reports anything unexpected.
-    """
+def get_exam_questions(
+    access_token: str,
+    exam_id: str,
+) -> tuple[int, dict | None]:
     try:
         resp = requests.get(
-            _gateway_url(f"/api/v1/exam/{quote(exam_id, safe='')}/questions"),
+            _gateway_url(
+                f"/api/v1/exam/{quote(exam_id, safe='')}/questions"
+            ),
             headers={
                 "Authorization": f"Bearer {access_token}",
                 "Accept": "application/json",
@@ -220,8 +227,11 @@ def get_exam_questions(access_token: str, exam_id: str) -> tuple[int, list | Non
             timeout=settings.API_GATEWAY_TIMEOUT,
         )
     except requests.RequestException as exc:
-        raise GatewayError("Unable to load the examination questions from the gateway.") from exc
+        raise GatewayError(
+            "Unable to load examination questions."
+        ) from exc
 
     if resp.status_code == 200:
-        return 200, _parse_json_safe(resp, expect=list)
+        return 200, _parse_json_safe(resp)
+
     return resp.status_code, None

@@ -276,20 +276,30 @@ def _map_questions(raw: list) -> list[dict]:
     questions.sort(key=lambda q: q["number"])
     return questions
 
-
 def _load_questions(access_token, exam_id):
-    """Fetch and map the questions. Returns (questions, None) or (None, message)."""
     try:
-        status_code, raw = get_exam_questions(access_token, exam_id)
+        status_code, data = get_exam_questions(
+            access_token, exam_id
+        )
     except GatewayError as exc:
         return None, str(exc)
-    if status_code != 200 or raw is None:
-        return None, f"The examination questions could not be loaded (HTTP {status_code})."
+
+    if status_code != 200 or not isinstance(data, dict):
+        return None, f"Could not load questions (HTTP {status_code})."
+
+    if data.get("examId") != exam_id:
+        return None, "The returned examination ID does not match."
+
+    raw_questions = data.get("questions")
+
+    if not isinstance(raw_questions, list):
+        return None, "Invalid questions response."
+
     try:
-        return _map_questions(raw), None
+        return _map_questions(raw_questions), None
     except ValueError as exc:
-        _logger.warning("Unexpected questions response for %s: %s", exam_id, exc)
-        return None, "The examination questions could not be read. Please contact your instructor."
+        _logger.warning("Invalid questions for %s: %s", exam_id, exc)
+        return None, "The examination questions could not be read."
 
 
 def exam_detail(request, exam_id):
@@ -327,15 +337,36 @@ def start_exam(request, exam_id):
         return _render_detail(request, profile, exam, action_error=str(exc))
 
     attempt_id = (attempt or {}).get("attemptId")
-    if status_code not in (200, 201) or not isinstance(attempt_id, str) or not _SAFE_ID.match(attempt_id):
+
+    if (
+        status_code not in (200, 201)
+        or not isinstance(attempt_id, str)
+        or not _SAFE_ID.match(attempt_id)
+    ):
+        error_detail = (
+            (attempt or {}).get("message")
+            or (attempt or {}).get("detail")
+            or (attempt or {}).get("error")
+            or (attempt or {}).get("details")
+        )
+
+        _logger.warning(
+            "Start examination failed: exam_id=%s status=%s response=%s",
+            exam["exam_id"],
+            status_code,
+            attempt,
+        )
+
+        message = f"The examination could not be started (HTTP {status_code})."
+
+        if isinstance(error_detail, str) and error_detail:
+            message += f" Reason: {error_detail}"
+
         return _render_detail(
             request,
             profile,
             exam,
-            action_error=(
-                f"The examination could not be started (HTTP {status_code}). "
-                "Please try again or contact your instructor."
-            ),
+            action_error=message,
         )
 
     time_remaining = attempt.get("timeRemaining")
@@ -362,7 +393,10 @@ def start_exam(request, exam_id):
             action_error=f"Your examination has started, but it could not be opened. {questions_error}",
             resume_url=reverse("student:exam_session", args=[attempt_id]),
         )
-    return redirect("student:exam_session", attempt_id=attempt_id)
+    return redirect(
+    "student:exam_session",
+    attempt_id=attempt_id,
+)
 
 
 def exam_session(request, attempt_id):
