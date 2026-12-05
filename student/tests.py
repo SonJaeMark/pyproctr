@@ -584,3 +584,210 @@ class QuestionsClientTests(TestCase):
         mock_get.return_value = self._resp(200, {"questions": []})
         with self.assertRaises(GatewayError):
             get_exam_questions("tok", "exm_1")
+
+
+# ---------------------------------------------------------------------------
+# Submitted exams are hidden using the Exam Service's own `attemptStatus`
+# ---------------------------------------------------------------------------
+def _with_status(exam, status, attempt_id=None):
+    return {**exam, "attemptStatus": status, "attemptId": attempt_id}
+
+
+@override_settings(EXAM_LIST_IS_SERVER_FILTERED=True, EXAM_START_ENABLED=True)
+@patch("student.views.get_current_user", return_value=(200, STUDENT))
+class SubmittedExamFilterTests(_LoggedIn, TestCase):
+    LIST = [
+        _with_status({**OPEN_EXAM, "examId": "exm_done", "title": "Done Exam"}, "SUBMITTED", "att_1"),
+        _with_status({**OPEN_EXAM, "examId": "exm_going", "title": "Going Exam"}, "IN_PROGRESS", "att_2"),
+        _with_status({**OPEN_EXAM, "examId": "exm_paused", "title": "Paused Exam"}, "PAUSED", "att_3"),
+        _with_status({**OPEN_EXAM, "examId": "exm_new", "title": "New Exam"}, None),
+        {**OPEN_EXAM, "examId": "exm_nofield", "title": "No Field Exam"},  # service without attemptStatus
+    ]
+
+    def test_dashboard_hides_only_submitted_exams(self, _me):
+        self._login_session()
+        with patch("student.views.list_exams", return_value=(200, self.LIST)):
+            r = self.client.get(reverse("student:landing_page"))
+        self.assertNotContains(r, "Done Exam")
+        for title in ("Going Exam", "Paused Exam", "New Exam", "No Field Exam"):
+            self.assertContains(r, title)
+
+    def test_hidden_on_every_reload_because_it_comes_from_the_api_not_the_session(self, _me):
+        self._login_session()
+        with patch("student.views.list_exams", return_value=(200, self.LIST)):
+            for _ in range(2):
+                self.assertNotContains(self.client.get(reverse("student:landing_page")), "Done Exam")
+            self.client.cookies.clear()          # "log out"
+            self._login_session()                # "log back in": brand-new session
+            self.assertNotContains(self.client.get(reverse("student:landing_page")), "Done Exam")
+            self.assertNotIn("submitted_attempts", self.client.session)
+
+    def test_submitted_exam_cannot_be_opened_or_started_by_url(self, _me):
+        self._login_session()
+        with patch("student.views.list_exams", return_value=(200, self.LIST)), \
+                patch("student.views.start_exam_session") as mock_start:
+            self.assertEqual(self.client.get(reverse("student:exam_detail", args=["exm_done"])).status_code, 404)
+            self.assertEqual(self.client.post(reverse("student:start_exam", args=["exm_done"])).status_code, 404)
+        mock_start.assert_not_called()
+
+    def test_all_submitted_shows_the_empty_state(self, _me):
+        self._login_session()
+        only_done = [_with_status(OPEN_EXAM, "SUBMITTED", "att_1")]
+        with patch("student.views.list_exams", return_value=(200, only_done)):
+            r = self.client.get(reverse("student:landing_page"))
+        self.assertContains(r, "No assigned examinations available.")
+
+
+# ---------------------------------------------------------------------------
+# Submit (POST /api/v1/exams/sessions/{attemptId}/submit)
+# ---------------------------------------------------------------------------
+import json as _json
+
+from student.views import _clean_answers
+
+QUESTIONS_OBJ = {"examId": "exm_open", "questions": RAW_QUESTIONS}
+
+
+class CleanAnswersTests(TestCase):
+    def test_keeps_only_accepted_fields_and_drops_empty_answers(self):
+        raw = [
+            {"questionId": "q1", "selectedChoiceId": "c1", "isCorrect": True, "x": 1},
+            {"questionId": "q2", "answerText": "Manila"},
+            {"questionId": "q3", "selectedChoiceId": "", "answerText": None},
+        ]
+        self.assertEqual(
+            _clean_answers(raw),
+            [{"questionId": "q1", "selectedChoiceId": "c1"},
+             {"questionId": "q2", "answerText": "Manila"},
+             {"questionId": "q3"}],
+        )
+
+    def test_bad_input_raises(self):
+        for raw in ("x", [1], [{"selectedChoiceId": "c"}], [{"questionId": 5}], [{"questionId": "q", "answerText": 7}]):
+            with self.assertRaises(ValueError, msg=raw):
+                _clean_answers(raw)
+
+
+@patch("student.views.get_current_user", return_value=(200, STUDENT))
+class SubmitExamTests(_LoggedIn, TestCase):
+    ATTEMPT = {"attempt_id": "att_1", "exam_id": "exm_open", "title": "Open Exam",
+               "duration": 60, "deadline": 4102444800}
+    URL = staticmethod(lambda: reverse("student:submit_exam", args=["att_1"]))
+    ANSWERS = [{"questionId": "qst_1", "selectedChoiceId": "chc_a"}, {"questionId": "qst_2", "answerText": "Manila"}]
+
+    def _post(self, answers=None):
+        return self.client.post(
+            self.URL(), data=_json.dumps({"answers": self.ANSWERS if answers is None else answers}),
+            content_type="application/json",
+        )
+
+    @patch("student.views.submit_exam_session")
+    def test_success_forwards_answers_records_submission_and_redirects(self, mock_submit, _me):
+        mock_submit.return_value = (200, {"attemptId": "att_1", "status": "SUBMITTED"})
+        self._login_session(attempt=self.ATTEMPT)
+        r = self._post()
+        mock_submit.assert_called_once_with("tok", "att_1", self.ANSWERS)
+        self.assertEqual(r.json(), {"ok": True, "redirect": reverse("student:exam_submitted", args=["att_1"])})
+        self.assertIn("att_1", self.client.session["submitted_attempts"])
+        self.assertNotIn("attempt", self.client.session)
+
+    @patch("student.views.submit_exam_session", return_value=(409, {"error": "This exam was already submitted"}))
+    def test_already_submitted_counts_as_submitted(self, _s, _me):
+        self._login_session(attempt=self.ATTEMPT)
+        self.assertTrue(self._post().json()["ok"])
+        self.assertIn("att_1", self.client.session["submitted_attempts"])
+
+    @patch("student.views.submit_exam_session", return_value=(409, {"error": "Session is PAUSED"}))
+    def test_paused_is_an_error_not_a_submission(self, _s, _me):
+        self._login_session(attempt=self.ATTEMPT)
+        data = self._post().json()
+        self.assertFalse(data["ok"])
+        self.assertIn("PAUSED", data["error"])
+        self.assertNotIn("submitted_attempts", self.client.session)
+        self.assertIn("attempt", self.client.session)
+
+    @patch("student.views.submit_exam_session", return_value=(504, {"error": "Upstream service 'exam' timed out"}))
+    def test_gateway_timeout_asks_to_retry_and_does_not_confirm(self, _s, _me):
+        self._login_session(attempt=self.ATTEMPT)
+        data = self._post().json()
+        self.assertFalse(data["ok"])
+        self.assertIn("press submit again", data["error"])
+        self.assertNotIn("submitted_attempts", self.client.session)
+
+    @patch("student.views.submit_exam_session", return_value=(200, {"status": "IN_PROGRESS"}))
+    def test_200_without_submitted_status_is_not_trusted(self, _s, _me):
+        self._login_session(attempt=self.ATTEMPT)
+        self.assertFalse(self._post().json()["ok"])
+
+    @patch("student.views.submit_exam_session", side_effect=GatewayError("gateway down"))
+    def test_gateway_error_is_reported(self, _s, _me):
+        self._login_session(attempt=self.ATTEMPT)
+        data = self._post().json()
+        self.assertEqual((data["ok"], data["error"]), (False, "gateway down"))
+
+    @patch("student.views.submit_exam_session")
+    def test_wrong_or_missing_attempt_never_calls_the_api(self, mock_submit, _me):
+        self._login_session()
+        self.assertEqual(self._post().status_code, 409)
+        self._login_session(attempt={**self.ATTEMPT, "attempt_id": "att_other"})
+        self.assertEqual(self._post().status_code, 409)
+        mock_submit.assert_not_called()
+
+    @patch("student.views.submit_exam_session")
+    def test_malformed_answers_never_call_the_api(self, mock_submit, _me):
+        self._login_session(attempt=self.ATTEMPT)
+        self.assertEqual(self._post(answers="nope").status_code, 400)
+        r = self.client.post(self.URL(), data="not json", content_type="application/json")
+        self.assertEqual(r.status_code, 400)
+        mock_submit.assert_not_called()
+
+    def test_get_not_allowed_and_login_required(self, _me):
+        self._login_session(attempt=self.ATTEMPT)
+        self.assertEqual(self.client.get(self.URL()).status_code, 405)
+        self.client.cookies.clear()
+        r = self.client.post(self.URL(), data="{}", content_type="application/json")
+        self.assertRedirects(r, reverse("student:login_page"), fetch_redirect_response=False)
+
+
+@patch("student.views.get_current_user", return_value=(200, STUDENT))
+class SessionSubmitWiringTests(_LoggedIn, TestCase):
+    ATTEMPT = SubmitExamTests.ATTEMPT
+
+    @patch("student.views.get_exam_questions", return_value=(200, QUESTIONS_OBJ))
+    def test_submit_is_enabled_when_questions_loaded(self, _q, _me):
+        self._login_session(attempt=self.ATTEMPT)
+        r = self.client.get(reverse("student:exam_session", args=["att_1"]))
+        self.assertContains(r, 'data-submit-url="/sessions/att_1/submit/"')
+        html = r.content.decode()
+        self.assertNotIn('id="open-submit" disabled', html)
+        self.assertNotIn('id="confirm-submit" disabled', html)
+
+    @patch("student.views.get_exam_questions", return_value=(500, None))
+    def test_submit_stays_disabled_when_questions_did_not_load(self, _q, _me):
+        self._login_session(attempt=self.ATTEMPT)
+        r = self.client.get(reverse("student:exam_session", args=["att_1"]))
+        self.assertContains(r, 'id="open-submit" disabled')
+
+
+class SubmitClientTests(TestCase):
+    def _resp(self, status, body):
+        from requests import Response
+        r = Response(); r.status_code = status; r._content = _json.dumps(body).encode()
+        return r
+
+    @patch("student.gateway_client.requests.post")
+    def test_posts_documented_body_to_the_documented_path(self, mock_post):
+        from student.gateway_client import submit_exam_session
+        mock_post.return_value = self._resp(200, {"attemptId": "att_1", "status": "SUBMITTED"})
+        answers = [{"questionId": "q1", "selectedChoiceId": "c1"}]
+        self.assertEqual(submit_exam_session("tok", "att_1", answers)[0], 200)
+        args, kwargs = mock_post.call_args
+        self.assertTrue(args[0].endswith("/api/v1/exams/sessions/att_1/submit"))
+        self.assertEqual(kwargs["json"], {"answers": answers})
+        self.assertEqual(kwargs["headers"]["Authorization"], "Bearer tok")
+
+    @patch("student.gateway_client.requests.post")
+    def test_failure_returns_the_service_error(self, mock_post):
+        from student.gateway_client import submit_exam_session
+        mock_post.return_value = self._resp(409, {"error": "This exam was already submitted"})
+        self.assertEqual(submit_exam_session("tok", "att_1", []), (409, {"error": "This exam was already submitted"}))

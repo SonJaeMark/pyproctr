@@ -235,3 +235,39 @@ def get_exam_questions(
         return 200, _parse_json_safe(resp)
 
     return resp.status_code, None
+
+
+def submit_exam_session(
+    access_token: str, attempt_id: str, answers: list
+) -> tuple[int, dict | None]:
+    """POST /api/v1/exams/sessions/{attemptId}/submit.
+
+    Body: {"answers": [{"questionId", "selectedChoiceId" and/or "answerText"}]}.
+    200 -> {attemptId, submittedAt, status: "SUBMITTED"}. The Exam Service then
+    hands the attempt to the Grading Service itself, so the portal never calls
+    grading. Failures return the service's {"error": "..."} when it sent one
+    (e.g. 409 "already submitted"). The gateway proxies for only 10 s, so a slow
+    grading hand-off can surface here as 504 even though the submission is saved.
+    """
+    try:
+        resp = requests.post(
+            _gateway_url(f"/api/v1/exams/sessions/{quote(attempt_id, safe='')}/submit"),
+            json={"answers": answers},
+            headers={
+                "Authorization": f"Bearer {access_token}",
+                "Accept": "application/json",
+            },
+            timeout=settings.API_GATEWAY_TIMEOUT,
+        )
+    except requests.RequestException as exc:
+        raise GatewayError("Unable to reach the examination service.") from exc
+
+    if resp.status_code == 200:
+        return 200, _parse_json_safe(resp)
+    try:
+        body = json.loads(resp.content.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        return resp.status_code, None
+    if isinstance(body, dict) and isinstance(body.get("error"), str):
+        return resp.status_code, {"error": body["error"]}
+    return resp.status_code, None

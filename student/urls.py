@@ -13,6 +13,7 @@ urlpatterns = [
     path("exams/<str:exam_id>/", views.exam_detail, name="exam_detail"),
     path("exams/<str:exam_id>/start/", views.start_exam, name="start_exam"),
     path("sessions/<str:attempt_id>/", views.exam_session, name="exam_session"),
+    path("sessions/<str:attempt_id>/submit/", views.submit_exam, name="submit_exam"),
     path(
         "sessions/<str:attempt_id>/submitted/",
         views.exam_submitted,
