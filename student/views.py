@@ -1,3 +1,4 @@
+import json
 import logging
 import re
 import time
@@ -20,6 +21,7 @@ from .gateway_client import (
     logout_session,
     refresh_access_token,
     start_exam_session,
+    submit_exam_session,
 )
 
 # IDs from the API are used in URLs; anything else is skipped / rejected.
@@ -27,7 +29,7 @@ _SAFE_ID = re.compile(r"^[\w-]+$")
 
 # Submission is still waiting on the Exam Service request body. Flip this only
 # when a submit view that calls the real endpoint exists.
-SUBMIT_INTEGRATED = False
+SUBMIT_INTEGRATED = True
 
 
 def health_check(request):
@@ -424,12 +426,87 @@ def exam_session(request, attempt_id):
             "attempt": attempt,
             "remaining_seconds": remaining,
             "total_seconds": total,
-            # Pending integrations: autosave payload is unverified (400),
-            # submit request body is not final.
+            # Submit needs questions to have loaded (never submit a blank exam).
             "questions": questions or [],
             "questions_error": questions_error,
-            "submit_enabled": SUBMIT_INTEGRATED,
+            "submit_enabled": SUBMIT_INTEGRATED and bool(questions),
         },
+    )
+
+
+def _clean_answers(raw) -> list[dict]:
+    """Keep only what the Exam Service accepts: questionId plus a string
+    selectedChoiceId and/or answerText. Empty answers are dropped."""
+    if not isinstance(raw, list):
+        raise ValueError("answers must be a list")
+    cleaned = []
+    for answer in raw:
+        if not isinstance(answer, dict) or not isinstance(answer.get("questionId"), str):
+            raise ValueError("each answer needs a string questionId")
+        item = {"questionId": answer["questionId"]}
+        for key in ("selectedChoiceId", "answerText"):
+            value = answer.get(key)
+            if value in (None, ""):
+                continue
+            if not isinstance(value, str):
+                raise ValueError(f"{key} must be text")
+            item[key] = value
+        cleaned.append(item)
+    return cleaned
+
+
+def _submit_error_message(status_code, detail):
+    if status_code in (502, 504):
+        # The gateway gives up after 10 s, but the Exam Service may still have
+        # saved the submission. A retry then answers "already submitted".
+        return (
+            "We could not confirm your submission because the server took too long. "
+            "Please press submit again; if it was already received you will be "
+            "taken to the confirmation page."
+        )
+    return detail or f"Your examination could not be submitted (HTTP {status_code})."
+
+
+@require_POST
+def submit_exam(request, attempt_id):
+    """Submit the student's answers. Called by the page's JavaScript and answers
+    with JSON, so the page (and the typed answers) stay put when it fails."""
+    access_token, profile, response = _require_student(request)
+    if response:
+        return response
+
+    attempt = request.session.get("attempt")
+    if not attempt or attempt.get("attempt_id") != attempt_id:
+        return JsonResponse(
+            {"ok": False, "error": "This examination session is no longer active."},
+            status=409,
+        )
+
+    try:
+        answers = _clean_answers(json.loads(request.body or b"{}").get("answers", []))
+    except (ValueError, AttributeError):
+        return JsonResponse({"ok": False, "error": "Your answers could not be read."}, status=400)
+
+    try:
+        status_code, body = submit_exam_session(access_token, attempt_id, answers)
+    except GatewayError as exc:
+        return JsonResponse({"ok": False, "error": str(exc)}, status=502)
+
+    detail = (body or {}).get("error") or ""
+    # The service says 409 "...already submitted" when an earlier submit got through.
+    already_submitted = status_code == 409 and "already submitted" in detail.lower()
+    if (status_code == 200 and (body or {}).get("status") == "SUBMITTED") or already_submitted:
+        submitted = request.session.get("submitted_attempts", [])
+        if attempt_id not in submitted:
+            request.session["submitted_attempts"] = [*submitted, attempt_id]
+        request.session.pop("attempt", None)
+        return JsonResponse(
+            {"ok": True, "redirect": reverse("student:exam_submitted", args=[attempt_id])}
+        )
+
+    return JsonResponse(
+        {"ok": False, "error": _submit_error_message(status_code, detail)},
+        status=status_code if 400 <= status_code < 600 else 502,
     )
 
 
@@ -457,6 +534,11 @@ def _prepare_exams(raw_exams: list) -> list[dict]:
             or not isinstance(item.get("examId"), str)
             or not _SAFE_ID.match(item["examId"])
         ):
+            continue
+        # The Exam Service reports this student's own attempt on every exam
+        # (attemptStatus: null, IN_PROGRESS, PAUSED or SUBMITTED). A submitted
+        # exam is finished, so it is not listed, opened or started again.
+        if item.get("attemptStatus") == "SUBMITTED":
             continue
         start = parse_datetime(item.get("startTime") or "")
         end = parse_datetime(item.get("endTime") or "")

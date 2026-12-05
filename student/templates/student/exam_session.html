@@ -84,7 +84,7 @@
     <p id="time-up" class="alert alert-error" role="alert" hidden style="margin:0.75rem 0 0;">Time is up.</p>
   </section>
 
-  <form id="exam-form" onsubmit="return false;">
+  <form id="exam-form" onsubmit="return false;" data-submit-url="{% url 'student:submit_exam' attempt.attempt_id %}" data-csrf="{{ csrf_token }}">
     {% if questions %}
       {% for question in questions %}{% include "student/question_block.html" %}{% endfor %}
     {% elif questions_error %}
@@ -131,9 +131,10 @@
   <dialog id="submit-dialog" aria-labelledby="submit-title">
     <h2 id="submit-title">Submit your examination?</h2>
     <p>Submitting will finalize your answers. You will not be able to change them afterwards.</p>
+    <p id="submit-error" class="alert alert-error" role="alert" hidden></p>
     <div class="dialog-actions">
       <button type="button" class="btn btn-quiet" id="cancel-submit">Keep working</button>
-      <button type="button" class="btn btn-primary" id="confirm-submit" disabled>Yes, submit</button>
+      <button type="button" class="btn btn-primary" id="confirm-submit"{% if not submit_enabled %} disabled{% endif %}>Yes, submit</button>
     </div>
   </dialog>
 {% endblock %}
@@ -451,6 +452,74 @@
         .addEventListener("click", function () {
             submitDialog.close();
         });
+
+
+    // ==========================================
+    // SUBMISSION (POST to Django, which calls the Exam Service)
+    // ==========================================
+
+    var submitErrorEl = document.getElementById("submit-error");
+    var confirmBtn = document.getElementById("confirm-submit");
+
+    // Reads answers from the DOM (also works after lockExam() disabled the fields).
+    function collectAnswers() {
+        var answers = [];
+        document.querySelectorAll("#exam-form fieldset.question").forEach(function (box) {
+            var id = box.dataset.questionId;
+            var type = box.dataset.questionType;
+            if (type === "MULTIPLE_CHOICE" || type === "TRUE_FALSE") {
+                var picked = box.querySelector("input[type=radio]:checked");
+                if (picked) { answers.push({ questionId: id, selectedChoiceId: picked.value }); }
+            } else if (type === "IDENTIFICATION" || type === "ESSAY") {
+                var field = box.querySelector("input[type=text], textarea");
+                if (field && field.value.trim() !== "") {
+                    answers.push({ questionId: id, answerText: field.value });
+                }
+            }
+        });
+        return answers;
+    }
+
+    // Resolves true only when the server confirmed the submission.
+    window.submitExam = async function (options) {
+        var automatic = !!(options && options.automatic);
+        try {
+            var response = await fetch(examForm.dataset.submitUrl, {
+                method: "POST",
+                credentials: "same-origin",
+                headers: {
+                    "Content-Type": "application/json",
+                    "X-CSRFToken": examForm.dataset.csrf
+                },
+                body: JSON.stringify({ answers: collectAnswers() })
+            });
+            if (response.redirected) {          // session expired -> login page
+                window.location.href = response.url;
+                return false;
+            }
+            var data = await response.json();
+            if (!data.ok) { throw new Error(data.error || "Your examination could not be submitted."); }
+            window.location.href = data.redirect;
+            return true;
+        } catch (error) {
+            var message = error && error.message ? error.message : "Your examination could not be submitted.";
+            if (automatic) {
+                antiCheatWarning.textContent =
+                    "Automatic submission failed: " + message + " Please contact your instructor.";
+            } else {
+                submitErrorEl.textContent = message;
+                submitErrorEl.hidden = false;
+            }
+            return false;
+        }
+    };
+
+    confirmBtn.addEventListener("click", async function () {
+        confirmBtn.disabled = true;
+        submitErrorEl.hidden = true;
+        var ok = await window.submitExam({ automatic: false });
+        if (!ok) { confirmBtn.disabled = false; }
+    });
 
 })();
 </script>
