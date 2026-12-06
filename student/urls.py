@@ -20,4 +20,6 @@ urlpatterns = [
         name="exam_submitted",
     ),
     path("logout/", views.logout_view, name="logout"),
+    path("results/", views.results_page, name="results"),
+    path("results/<str:attempt_id>/", views.result_detail, name="result_detail"),
 ]

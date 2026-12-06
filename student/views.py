@@ -14,8 +14,10 @@ from django.views.decorators.http import require_POST
 
 from .gateway_client import (
     GatewayError,
+    get_attempt_result,
     get_current_user,
     get_exam_questions,
+    get_student_results,
     list_exams,
     login_student,
     logout_session,
@@ -576,6 +578,106 @@ def _prepare_exams(raw_exams: list) -> list[dict]:
     )
     return prepared
 
+def _fmt_result(r: dict) -> dict:
+    return {
+        "result_id": r.get("result_id"),
+        "attempt_id": r.get("attempt_id"),
+        "exam_id": r.get("exam_id"),
+        "score": r.get("score"),
+        "total": r.get("total_points_possible"),
+        "percentage": r.get("percentage"),
+        "status": r.get("status"),
+        "seconds": r.get("time_accumulated_seconds"),
+        "submitted_at": parse_datetime(r.get("submitted_at") or ""),
+    }
+
+
+def _exam_titles(access_token) -> dict:
+    """Results Service sends exam_title = null, so look titles up from the exam list."""
+    try:
+        status_code, exams = list_exams(access_token)
+    except GatewayError:
+        return {}
+    if status_code != 200 or not exams:
+        return {}
+    return {
+        e["examId"]: e.get("title")
+        for e in exams
+        if isinstance(e, dict) and isinstance(e.get("examId"), str)
+    }
+
+
+def results_page(request):
+    access_token, profile, response = _require_student(request)
+    if response:
+        return response
+
+    results, error = [], None
+    student_id = profile.get("userId")
+    if not student_id:
+        error = "Your student ID could not be determined."
+    else:
+        try:
+            status_code, data = get_student_results(access_token, student_id)
+            if status_code != 200 or not isinstance(data, dict):
+                error = f"Could not load your results (HTTP {status_code}). Please try again."
+            else:
+                titles = _exam_titles(access_token)
+                for r in data.get("results", []):
+                    if not isinstance(r, dict) or not isinstance(r.get("attempt_id"), str):
+                        continue
+                    if not _SAFE_ID.match(r["attempt_id"]):
+                        continue
+                    row = _fmt_result(r)
+                    row["title"] = titles.get(row["exam_id"]) or "Examination"
+                    results.append(row)
+        except GatewayError as exc:
+            error = str(exc)
+
+    return render(
+        request,
+        "student/results.html",
+        {"profile": profile, "results": results, "results_error": error},
+    )
+
+
+def result_detail(request, attempt_id):
+    access_token, profile, response = _require_student(request)
+    if response:
+        return response
+    if not _SAFE_ID.match(attempt_id):
+        raise Http404("Result not found.")
+
+    try:
+        status_code, data = get_attempt_result(access_token, attempt_id)
+    except GatewayError as exc:
+        return render(
+            request,
+            "student/result_detail.html",
+            {"profile": profile, "result_error": str(exc)},
+        )
+
+    if status_code in (403, 404):
+        raise Http404("Result not found.")
+    if status_code != 200 or not isinstance(data, dict):
+        return render(
+            request,
+            "student/result_detail.html",
+            {
+                "profile": profile,
+                "result_error": f"Could not load this result (HTTP {status_code}).",
+            },
+        )
+
+    result = _fmt_result(data)
+    result["title"] = _exam_titles(access_token).get(result["exam_id"]) or "Examination"
+    result["passing_score"] = data.get("passing_score")
+    breakdown = [b for b in data.get("breakdown", []) if isinstance(b, dict)]
+    return render(
+        request,
+        "student/result_detail.html",
+        {"profile": profile, "result": result, "breakdown": breakdown},
+    )
 
 @require_POST
 def logout_view(request):

@@ -125,6 +125,7 @@
       <a class="brand" href="{% url 'student:landing_page' %}">PyProctor</a>
       <nav class="nav" aria-label="Main">
         <a href="{% url 'student:landing_page' %}" {% block nav_exams_current %}{% endblock %}>My Examinations</a>
+        <a href="{% url 'student:results' %}" {% block nav_results_current %}{% endblock %}>Results</a>
       </nav>
       {% if profile %}<span class="who">Welcome, {{ profile.fullName|default:profile.email }}</span>{% endif %}
       <form method="post" action="{% url 'student:logout' %}">

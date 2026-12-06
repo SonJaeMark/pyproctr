@@ -1,0 +1,60 @@
+{% extends "student/base.html" %}
+{% block title %}Result · PyProctor{% endblock %}
+{% block nav_results_current %}aria-current="page"{% endblock %}
+{% block extra_css %}
+    .back { display: inline-block; margin-bottom: 1rem; font-size: 0.92rem; text-decoration: none; }
+    .summary { display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; flex-wrap: wrap; }
+    .summary h1 { margin: 0 0 0.5rem; }
+    .big-score { font-size: 2rem; font-weight: 700; color: var(--blue-700); text-align: right; }
+    .big-score small { display: block; font-size: 0.9rem; color: var(--muted); font-weight: 600; }
+    .badge-passed { background: var(--ok-bg); color: var(--ok-ink); }
+    .badge-failed { background: var(--err-bg); color: var(--err-ink); }
+    table.breakdown { width: 100%; border-collapse: collapse; margin-top: 0.5rem; }
+    table.breakdown th, table.breakdown td { text-align: left; padding: 0.6rem 0.5rem; border-bottom: 1px solid var(--line); vertical-align: top; }
+    table.breakdown th { font-size: 0.8rem; color: var(--muted); }
+    .ok { color: var(--ok-ink); font-weight: 600; }
+    .bad { color: var(--err-ink); font-weight: 600; }
+    .table-wrap { overflow-x: auto; }
+{% endblock %}
+{% block content %}
+  <a class="back" href="{% url 'student:results' %}">&larr; Back to my results</a>
+
+  {% if result_error %}
+    <div class="alert alert-error" role="alert">{{ result_error }}</div>
+  {% else %}
+    <section class="card summary">
+      <div>
+        <h1>{{ result.title }}</h1>
+        <span class="badge badge-{{ result.status|lower }}">{{ result.status|title }}</span>
+        <dl class="meta" style="margin-top:0.75rem;">
+          {% if result.passing_score is not None %}<div><dt>Passing score</dt><dd>{{ result.passing_score }} pts</dd></div>{% endif %}
+          {% if result.submitted_at %}<div><dt>Submitted</dt><dd><time data-local datetime="{{ result.submitted_at|date:'c' }}">{{ result.submitted_at|date:"M j, Y H:i" }} UTC</time></dd></div>{% endif %}
+        </dl>
+      </div>
+      <div class="big-score">{{ result.score }} / {{ result.total }}<small>{{ result.percentage }}%</small></div>
+    </section>
+
+    <section class="card">
+      <h2>Question breakdown</h2>
+      {% if breakdown %}
+        <div class="table-wrap">
+          <table class="breakdown">
+            <thead><tr><th>#</th><th>Points</th><th>Result</th><th>Feedback</th></tr></thead>
+            <tbody>
+              {% for b in breakdown %}
+                <tr>
+                  <td>{{ b.order_number }}</td>
+                  <td>{{ b.points_earned }} / {{ b.points_possible }}</td>
+                  <td>{% if b.is_correct %}<span class="ok">Correct</span>{% else %}<span class="bad">{% if b.points_earned %}Partial{% else %}Incorrect{% endif %}</span>{% endif %}</td>
+                  <td>{{ b.feedback|default:"—" }}</td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      {% else %}
+        <p class="lead">No question breakdown available.</p>
+      {% endif %}
+    </section>
+  {% endif %}
+{% endblock %}

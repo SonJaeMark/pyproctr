@@ -271,3 +271,40 @@ def submit_exam_session(
     if isinstance(body, dict) and isinstance(body.get("error"), str):
         return resp.status_code, {"error": body["error"]}
     return resp.status_code, None
+
+def get_student_results(access_token: str, student_id: str) -> tuple[int, dict | None]:
+    """GET /api/v1/results/students/{studentId}/ -> {student_id, count, results: [...]}"""
+    try:
+        resp = requests.get(
+            _gateway_url(f"/api/v1/results/students/{quote(student_id, safe='')}/"),
+            headers={
+                "Authorization": f"Bearer {access_token}",
+                "Accept": "application/json",
+            },
+            timeout=settings.API_GATEWAY_TIMEOUT,
+        )
+    except requests.RequestException as exc:
+        raise GatewayError("Unable to load your results.") from exc
+
+    if resp.status_code == 200:
+        return 200, _parse_json_safe(resp)
+    return resp.status_code, None
+
+
+def get_attempt_result(access_token: str, attempt_id: str) -> tuple[int, dict | None]:
+    """GET /api/v1/results/attempts/{attemptId}/ -> one result with its breakdown."""
+    try:
+        resp = requests.get(
+            _gateway_url(f"/api/v1/results/attempts/{quote(attempt_id, safe='')}/"),
+            headers={
+                "Authorization": f"Bearer {access_token}",
+                "Accept": "application/json",
+            },
+            timeout=settings.API_GATEWAY_TIMEOUT,
+        )
+    except requests.RequestException as exc:
+        raise GatewayError("Unable to load this result.") from exc
+
+    if resp.status_code == 200:
+        return 200, _parse_json_safe(resp)
+    return resp.status_code, None
