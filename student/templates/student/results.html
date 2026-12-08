@@ -9,13 +9,14 @@
     .score small { display: block; font-size: 0.85rem; font-weight: 600; color: var(--muted); }
     .badge-passed { background: var(--ok-bg); color: var(--ok-ink); }
     .badge-failed { background: var(--err-bg); color: var(--err-ink); }
+    .badge-pending { background: var(--warn-bg); color: var(--warn-ink); }
     .state { text-align: center; padding: 2.5rem 1.5rem; }
     .state p { color: var(--muted); margin: 0; }
     @media (max-width: 600px) { .result-card { grid-template-columns: 1fr; } .score { text-align: left; } }
 {% endblock %}
 {% block content %}
   <h1>My Results</h1>
-  <p class="lead">Graded results of your submitted examinations.</p>
+  <p class="lead">Checked results of your submitted examinations.</p>
 
   {% if results_error %}
     <div class="alert alert-error" role="alert">{{ results_error }}</div>
@@ -25,22 +26,28 @@
         <li class="card result-card">
           <div>
             <h3>{{ r.title }}
-              <span class="badge badge-{{ r.status|lower }}">{{ r.status|title }}</span>
+              {% if r.is_graded %}
+                <span class="badge {% if r.passed %}badge-passed{% else %}badge-failed{% endif %}">{% if r.passed %}Passed{% else %}Failed{% endif %}</span>
+              {% else %}
+                <span class="badge badge-pending">Being checked</span>
+              {% endif %}
             </h3>
             <dl class="meta">
               {% if r.submitted_at %}<div><dt>Submitted</dt><dd><time data-local datetime="{{ r.submitted_at|date:'c' }}">{{ r.submitted_at|date:"M j, Y H:i" }} UTC</time></dd></div>{% endif %}
               {% if r.seconds is not None %}<div><dt>Time used</dt><dd>{% widthratio r.seconds 60 1 %} min</dd></div>{% endif %}
             </dl>
-            <p style="margin:0.75rem 0 0;"><a href="{% url 'student:result_detail' r.attempt_id %}">View breakdown &rarr;</a></p>
+            <p style="margin:0.75rem 0 0;"><a href="{% url 'student:result_detail' r.attempt_id %}">View checked exam &rarr;</a></p>
           </div>
-          <div class="score">{{ r.score }} / {{ r.total }}<small>{{ r.percentage }}%</small></div>
+          {% if r.is_graded %}
+            <div class="score">{{ r.score }} / {{ r.total }}<small>{{ r.percentage }}%</small></div>
+          {% endif %}
         </li>
       {% endfor %}
     </ul>
   {% else %}
     <div class="card state">
       <h3>No results yet.</h3>
-      <p>Results appear here after your examination has been fully graded.</p>
+      <p>Results appear here after you submit an examination.</p>
     </div>
   {% endif %}
 {% endblock %}

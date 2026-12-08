@@ -272,11 +272,11 @@ def submit_exam_session(
         return resp.status_code, {"error": body["error"]}
     return resp.status_code, None
 
-def get_student_results(access_token: str, student_id: str) -> tuple[int, dict | None]:
-    """GET /api/v1/results/students/{studentId}/ -> {student_id, count, results: [...]}"""
+def get_student_results(access_token: str) -> tuple[int, dict | None]:
+    """GET /api/v2/exam/results/me -> {count, results: [...]}"""
     try:
         resp = requests.get(
-            _gateway_url(f"/api/v1/results/students/{quote(student_id, safe='')}/"),
+            _gateway_url("/api/v2/exam/results/me"),
             headers={
                 "Authorization": f"Bearer {access_token}",
                 "Accept": "application/json",
@@ -292,10 +292,10 @@ def get_student_results(access_token: str, student_id: str) -> tuple[int, dict |
 
 
 def get_attempt_result(access_token: str, attempt_id: str) -> tuple[int, dict | None]:
-    """GET /api/v1/results/attempts/{attemptId}/ -> one result with its breakdown."""
+    """GET /api/v2/exam/sessions/{attemptId}/result -> score + checked exam."""
     try:
         resp = requests.get(
-            _gateway_url(f"/api/v1/results/attempts/{quote(attempt_id, safe='')}/"),
+            _gateway_url(f"/api/v2/exam/sessions/{quote(attempt_id, safe='')}/result"),
             headers={
                 "Authorization": f"Bearer {access_token}",
                 "Accept": "application/json",
