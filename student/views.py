@@ -334,9 +334,11 @@ def start_exam(request, exam_id):
         return _render_detail(
             request, profile, exam, action_error="Your student ID could not be determined."
         )
+        
+    status_code, attempt = start_exam_session(access_token, exam["exam_id"])
 
     try:
-        status_code, attempt = start_exam_session(access_token, exam["exam_id"], student_id)
+        status_code, attempt = start_exam_session(access_token, exam["exam_id"])
     except GatewayError as exc:
         return _render_detail(request, profile, exam, action_error=str(exc))
 

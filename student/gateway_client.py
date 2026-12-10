@@ -177,15 +177,13 @@ def list_exams(access_token: str) -> tuple[int, list | None]:
     return resp.status_code, None
 
 def start_exam_session(
-    access_token: str, exam_id: str, student_id: str
-) -> tuple[int, dict | None]:
+    access_token: str, exam_id: str) -> tuple[int, dict | None]:
     """POST /api/v1/exam/{examId}/sessions/start."""
     try:
         resp = requests.post(
             _gateway_url(
                 f"/api/v1/exam/{quote(exam_id, safe='')}/sessions/start"
             ),
-            json={"studentId": student_id},
             headers={
                 "Authorization": f"Bearer {access_token}",
                 "Accept": "application/json",
@@ -200,7 +198,6 @@ def start_exam_session(
     if resp.status_code in (200, 201):
         return resp.status_code, _parse_json_safe(resp)
 
-    # Preserve the Exam Service's actual error response.
     try:
         error_data = resp.json()
         if isinstance(error_data, dict):

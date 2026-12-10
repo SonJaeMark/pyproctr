@@ -59,27 +59,76 @@
   <dialog id="start-dialog" aria-labelledby="start-title">
     <h2 id="start-title">Start this examination?</h2>
     <p>You are about to start “{{ exam.title }}”.{% if exam.duration %} You will have {{ exam.duration }} minutes.{% endif %} Your examination session will be created and the countdown will begin.</p>
-    <form method="post" action="{% url 'student:start_exam' exam.exam_id %}" class="dialog-actions">
-      {% csrf_token %}
-      <button type="button" class="btn btn-quiet" id="cancel-start">Cancel</button>
-      <button type="submit" class="btn btn-primary">Yes, start now</button>
-    </form>
+    <form method="post"
+      action="{% url 'student:start_exam' exam.exam_id %}"
+      class="dialog-actions"
+      id="start-exam-form">
+  {% csrf_token %}
+  <button type="button" class="btn btn-quiet" id="cancel-start">Cancel</button>
+  <button type="submit" class="btn btn-primary" id="confirm-start">
+    Yes, start now
+  </button>
+</form>
+
+<p id="fullscreen-error"
+   class="alert alert-error"
+   role="alert"
+   hidden>
+  Fullscreen is required to start the examination. Please allow fullscreen access and try again.
+</p>
   </dialog>
   {% endif %}
 {% endblock %}
 {% block scripts %}
 {% if not start_block_reason %}
 <script>
-  (function () {
+(function () {
     var dlg = document.getElementById("start-dialog");
-    var form = dlg.querySelector("form");
+    var form = document.getElementById("start-exam-form");
+    var confirmButton = document.getElementById("confirm-start");
+    var fullscreenError = document.getElementById("fullscreen-error");
+
     document.getElementById("open-start").addEventListener("click", function () {
-      if (typeof dlg.showModal === "function") { dlg.showModal(); }
-      else if (window.confirm("Start this examination now?")) { form.submit(); }
+        fullscreenError.hidden = true;
+
+        if (typeof dlg.showModal === "function") {
+            dlg.showModal();
+        } else {
+            alert("Please use a browser that supports examination fullscreen mode.");
+        }
     });
-    document.getElementById("cancel-start").addEventListener("click", function () { dlg.close(); });
-    form.addEventListener("submit", function () { form.querySelector("[type=submit]").disabled = true; });
-  })();
+
+    document.getElementById("cancel-start").addEventListener("click", function () {
+        dlg.close();
+    });
+
+    form.addEventListener("submit", function (event) {
+        event.preventDefault();
+
+        fullscreenError.hidden = true;
+        confirmButton.disabled = true;
+        confirmButton.textContent = "Entering fullscreen...";
+
+        if (!document.documentElement.requestFullscreen) {
+            fullscreenError.hidden = false;
+            confirmButton.disabled = false;
+            confirmButton.textContent = "Yes, start now";
+            return;
+        }
+
+        // Must be called directly from the user's submit action.
+        document.documentElement.requestFullscreen()
+            .then(function () {
+                // Submit the Django form after fullscreen is granted.
+                form.submit();
+            })
+            .catch(function () {
+                fullscreenError.hidden = false;
+                confirmButton.disabled = false;
+                confirmButton.textContent = "Yes, start now";
+            });
+    });
+})();
 </script>
 {% endif %}
 {% endblock %}

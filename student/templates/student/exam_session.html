@@ -366,14 +366,55 @@
         }
     }
 
-    function resumeExam() {
-        if (examTerminated || !examPaused) return;
+    async function resumeExam() {
+    if (examTerminated || !examPaused) return;
 
-        examPaused = false;
-        antiCheatDialog.close();
+    if (!document.fullscreenElement) {
+        if (!document.documentElement.requestFullscreen) {
+            antiCheatWarning.textContent =
+                "Your browser does not support fullscreen mode. You cannot resume this examination.";
+            return;
+        }
 
-        startTimer();
+        try {
+            await document.documentElement.requestFullscreen();
+        } catch (error) {
+            antiCheatWarning.textContent =
+                "Fullscreen permission is required before you can resume. Please try again.";
+            return;
+        }
     }
+
+    examPaused = false;
+    antiCheatDialog.close();
+    startTimer();
+}
+
+// Detect leaving the examination window.
+window.addEventListener("blur", function () {
+    pauseExam(
+        "You left the examination window or switched to another application."
+    );
+});
+
+// Detect shortcuts when the browser exposes their key events.
+// Operating-system shortcuts cannot always be intercepted by websites.
+document.addEventListener("keydown", function (event) {
+    var key = event.key;
+
+    var altTab = event.altKey && key === "Tab";
+    var windowsKey = key === "Meta" || key === "OS";
+    var windowsTab = event.metaKey && key === "Tab";
+
+    if (altTab || windowsKey || windowsTab) {
+        event.preventDefault();
+
+        pauseExam(
+            "A restricted keyboard shortcut was detected. " +
+            "Please remain on the examination screen."
+        );
+    }
+});
 
     // Detect switching to another browser tab.
     document.addEventListener("visibilitychange", function () {
@@ -403,6 +444,27 @@
     });
 
     resumeButton.addEventListener("click", resumeExam);
+
+    // Require fullscreen before allowing the student to continue.
+if (document.fullscreenElement) {
+    wasFullscreen = true;
+    startTimer();
+} else {
+    examPaused = true;
+    wasFullscreen = false;
+
+    antiCheatTitle.textContent = "Fullscreen Required";
+    antiCheatMessage.textContent =
+        "You must enter fullscreen mode before continuing your examination.";
+
+    antiCheatWarning.textContent =
+        "Click the button below to enter fullscreen and begin the examination.";
+
+    resumeButton.textContent = "Enter Fullscreen";
+    resumeButton.hidden = false;
+
+    antiCheatDialog.showModal();
+}
 
     // Prevent interaction after the third violation.
     if (examForm) {
