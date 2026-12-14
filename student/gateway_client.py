@@ -97,6 +97,38 @@ def login_student(email: str, password: str) -> dict:
     return _parse_json_safe(resp)
 
 
+def change_student_password(
+    access_token: str, current_password: str, new_password: str
+) -> tuple[int, dict | None]:
+    """POST /api/v1/auth/change-password using the authenticated student token."""
+    try:
+        resp = requests.post(
+            _gateway_url("/api/v1/auth/change-password"),
+            json={
+                "currentPassword": current_password,
+                "newPassword": new_password,
+            },
+            headers={
+                "Authorization": f"Bearer {access_token}",
+                "Accept": "application/json",
+            },
+            timeout=settings.API_GATEWAY_TIMEOUT,
+        )
+    except requests.RequestException as exc:
+        raise GatewayError(
+            "Unable to reach the authentication gateway. Please try again."
+        ) from exc
+
+    if resp.status_code == 200:
+        return 200, _parse_json_safe(resp)
+
+    try:
+        body = resp.json()
+    except ValueError:
+        body = None
+    return resp.status_code, body if isinstance(body, dict) else None
+
+
 def get_current_user(access_token: str) -> tuple[int, dict | None]:
     try:
         resp = requests.get(

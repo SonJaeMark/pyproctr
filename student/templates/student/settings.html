@@ -1,0 +1,21 @@
+{% extends "student/base.html" %}
+{% block title %}Settings · PyProctor{% endblock %}
+{% block nav_settings_current %}aria-current="page"{% endblock %}
+{% block extra_css %}
+    .settings-options { display: grid; gap: 0.9rem; max-width: 620px; }
+    .settings-option { display: block; color: inherit; text-decoration: none; transition: border-color 0.15s, box-shadow 0.15s; }
+    .settings-option:hover { border-color: #bfdbfe; box-shadow: 0 4px 14px rgba(37, 99, 235, 0.08); }
+    .settings-option h2 { margin: 0 0 0.35rem; }
+    .settings-option p { margin: 0; color: var(--muted); }
+{% endblock %}
+{% block content %}
+  <h1>Settings</h1>
+  <p class="lead">Manage your student account security.</p>
+
+  <div class="settings-options">
+    <a class="card settings-option" href="{% url 'student:change_password' %}">
+      <h2>Change Password</h2>
+      <p>Update your account password.</p>
+    </a>
+  </div>
+{% endblock %}

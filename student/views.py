@@ -11,9 +11,9 @@ from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 from django.views.decorators.http import require_POST
 
-
 from .gateway_client import (
     GatewayError,
+    change_student_password,
     get_attempt_result,
     get_current_user,
     get_exam_questions,
@@ -180,6 +180,91 @@ def landing_page(request):
             "exams_error": message if state == "error" else None,
             # Developer-only hint on the pending state; never shown when DEBUG is off.
             "show_dev_hint": settings.DEBUG,
+        },
+    )
+
+
+def settings_page(request):
+    access_token, profile, response = _require_student(request)
+    if response:
+        return response
+    return render(request, "student/settings.html", {"profile": profile})
+
+
+def change_password_page(request):
+    access_token, profile, response = _require_student(request)
+    if response:
+        return response
+
+    password_error = None
+    password_success = None
+    if request.method == "POST":
+        current_password = request.POST.get("current_password", "")
+        new_password = request.POST.get("new_password", "")
+        confirm_password = request.POST.get("confirm_password", "")
+
+        if not current_password or not new_password or not confirm_password:
+            password_error = "Please complete all password fields."
+        elif new_password != confirm_password:
+            password_error = "New password and confirmation do not match."
+        elif len(new_password) < 8:
+            password_error = "Your new password must be at least 8 characters."
+        elif new_password == current_password:
+            password_error = "Your new password must differ from your current password."
+        else:
+            try:
+                status_code, data = change_student_password(
+                    access_token, current_password, new_password
+                )
+            except GatewayError as exc:
+                password_error = str(exc)
+            else:
+                if status_code == 401:
+                    request.session.flush()
+                    return render(
+                        request,
+                        "student/login.html",
+                        {"error": "Your session expired. Please sign in again."},
+                    )
+
+                if status_code == 200:
+                    new_access_token = (data or {}).get("accessToken")
+                    new_refresh_token = (data or {}).get("refreshToken")
+                    if not (
+                        isinstance(new_access_token, str)
+                        and new_access_token
+                        and isinstance(new_refresh_token, str)
+                        and new_refresh_token
+                    ):
+                        request.session.flush()
+                        return render(
+                            request,
+                            "student/login.html",
+                            {
+                                "error": (
+                                    "Your password was changed, but a new session "
+                                    "could not be started. Please sign in again."
+                                )
+                            },
+                        )
+
+                    request.session["access_token"] = new_access_token
+                    request.session["refresh_token"] = new_refresh_token
+                    password_success = "Your password has been changed."
+                else:
+                    password_error = (
+                        (data or {}).get("error")
+                        or (data or {}).get("detail")
+                        or f"Could not change your password (HTTP {status_code})."
+                    )
+
+    return render(
+        request,
+        "student/change_password.html",
+        {
+            "profile": profile,
+            "password_error": password_error,
+            "password_success": password_success,
         },
     )
 
