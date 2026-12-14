@@ -33,7 +33,7 @@
             </dl>
             <p style="margin:0.75rem 0 0;"><a href="{% url 'student:result_detail' r.attempt_id %}">View breakdown &rarr;</a></p>
           </div>
-          <div class="score">{{ r.score }} / {{ r.total }}<small>{{ r.percentage }}%</small></div>
+          <div class="score">{{ r.score|floatformat:0 }} / {{ r.total|floatformat:0 }}<small>{{ r.percentage|floatformat:0 }}%</small></div>
         </li>
       {% endfor %}
     </ul>

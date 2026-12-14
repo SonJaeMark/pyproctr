@@ -27,11 +27,11 @@
         <h1>{{ result.title }}</h1>
         <span class="badge badge-{{ result.status|lower }}">{{ result.status|title }}</span>
         <dl class="meta" style="margin-top:0.75rem;">
-          {% if result.passing_score is not None %}<div><dt>Passing score</dt><dd>{{ result.passing_score }} pts</dd></div>{% endif %}
+          {% if result.passing_score is not None %}<div><dt>Passing score</dt><dd>{{ result.passing_score|floatformat:0 }} pts</dd></div>{% endif %}
           {% if result.submitted_at %}<div><dt>Submitted</dt><dd><time data-local datetime="{{ result.submitted_at|date:'c' }}">{{ result.submitted_at|date:"M j, Y H:i" }} UTC</time></dd></div>{% endif %}
         </dl>
       </div>
-      <div class="big-score">{{ result.score }} / {{ result.total }}<small>{{ result.percentage }}%</small></div>
+      <div class="big-score">{{ result.score|floatformat:0 }} / {{ result.total|floatformat:0 }}<small>{{ result.percentage|floatformat:0 }}%</small></div>
     </section>
 
     <section class="card">
@@ -44,7 +44,7 @@
               {% for b in breakdown %}
                 <tr>
                   <td>{{ b.order_number }}</td>
-                  <td>{{ b.points_earned }} / {{ b.points_possible }}</td>
+                  <td>{{ b.points_earned|floatformat:0 }} / {{ b.points_possible|floatformat:0 }}</td>
                   <td>{% if b.is_correct %}<span class="ok">Correct</span>{% else %}<span class="bad">{% if b.points_earned %}Partial{% else %}Incorrect{% endif %}</span>{% endif %}</td>
                   <td>{{ b.feedback|default:"—" }}</td>
                 </tr>

@@ -394,6 +394,54 @@ class QuestionPartialTests(TestCase):
         self.assertIn("&lt;script&gt;", self._render(type="ESSAY", text="<script>"))
 
 
+class ResultFormattingTests(TestCase):
+    def test_result_scores_and_points_render_as_whole_numbers(self):
+        results_html = render_to_string(
+            "student/results.html",
+            {
+                "results": [
+                    {
+                        "attempt_id": "att_1",
+                        "title": "Midterm",
+                        "status": "PASSED",
+                        "score": 7.6,
+                        "total": 10.4,
+                        "percentage": 75.5,
+                    }
+                ]
+            },
+        )
+        self.assertIn("8 / 10", results_html)
+        self.assertIn("76%", results_html)
+
+        detail_html = render_to_string(
+            "student/result_detail.html",
+            {
+                "result": {
+                    "title": "Midterm",
+                    "status": "PASSED",
+                    "score": 7.6,
+                    "total": 10.4,
+                    "percentage": 75.5,
+                    "passing_score": 5.5,
+                },
+                "breakdown": [
+                    {
+                        "order_number": 1,
+                        "points_earned": 1.6,
+                        "points_possible": 2.4,
+                        "is_correct": False,
+                        "feedback": "",
+                    }
+                ],
+            },
+        )
+        self.assertIn("8 / 10", detail_html)
+        self.assertIn("76%", detail_html)
+        self.assertIn("6 pts", detail_html)
+        self.assertIn("2 / 2", detail_html)
+
+
 class StartClientTests(TestCase):
     @patch("student.gateway_client.requests.post")
     def test_posts_documented_body_to_quoted_path(self, mock_post):
@@ -791,3 +839,158 @@ class SubmitClientTests(TestCase):
         from student.gateway_client import submit_exam_session
         mock_post.return_value = self._resp(409, {"error": "This exam was already submitted"})
         self.assertEqual(submit_exam_session("tok", "att_1", []), (409, {"error": "This exam was already submitted"}))
+
+
+class ChangePasswordClientTests(TestCase):
+    def _resp(self, status, body):
+        from requests import Response
+
+        response = Response()
+        response.status_code = status
+        response._content = _json.dumps(body).encode()
+        return response
+
+    @patch("student.gateway_client.requests.post")
+    def test_posts_documented_payload_with_bearer_token(self, mock_post):
+        from student.gateway_client import change_student_password
+
+        tokens = {"accessToken": "new-access", "refreshToken": "new-refresh"}
+        mock_post.return_value = self._resp(200, tokens)
+
+        self.assertEqual(
+            change_student_password("old-access", "old-pass", "new-pass-123"),
+            (200, tokens),
+        )
+        args, kwargs = mock_post.call_args
+        self.assertTrue(args[0].endswith("/api/v1/auth/change-password"))
+        self.assertEqual(
+            kwargs["json"],
+            {"currentPassword": "old-pass", "newPassword": "new-pass-123"},
+        )
+        self.assertEqual(kwargs["headers"]["Authorization"], "Bearer old-access")
+
+    @patch("student.gateway_client.requests.post")
+    def test_returns_auth_service_errors_for_view_handling(self, mock_post):
+        from student.gateway_client import change_student_password
+
+        mock_post.return_value = self._resp(
+            403, {"error": "Current password is incorrect"}
+        )
+        self.assertEqual(
+            change_student_password("tok", "wrong", "new-pass-123"),
+            (403, {"error": "Current password is incorrect"}),
+        )
+
+
+@patch("student.views.get_current_user", return_value=(200, STUDENT))
+class ChangePasswordViewTests(_LoggedIn, TestCase):
+    URL = staticmethod(lambda: reverse("student:settings"))
+    CHANGE_PASSWORD_URL = staticmethod(lambda: reverse("student:change_password"))
+
+    def _form(self):
+        return {
+            "current_password": "current-pass",
+            "new_password": "new-pass-123",
+            "confirm_password": "new-pass-123",
+        }
+
+    def test_settings_page_offers_change_password_option(self, _me):
+        self._login_session()
+        response = self.client.get(self.URL())
+
+        self.assertContains(response, ">Settings</a>")
+        self.assertContains(response, ">Change Password</h2>")
+        self.assertContains(response, reverse("student:change_password"))
+
+    def test_change_password_option_opens_form_with_toggles(self, _me):
+        self._login_session()
+        response = self.client.get(self.CHANGE_PASSWORD_URL())
+
+        self.assertContains(response, "Current Password")
+        self.assertContains(response, "New Password")
+        self.assertContains(response, "Confirm New Password")
+        self.assertContains(response, "data-password-toggle")
+
+    @patch(
+        "student.views.change_student_password",
+        return_value=(
+            200,
+            {"accessToken": "new-access", "refreshToken": "new-refresh"},
+        ),
+    )
+    def test_success_updates_both_session_tokens(self, mock_change, _me):
+        self._login_session()
+        response = self.client.post(self.CHANGE_PASSWORD_URL(), self._form())
+
+        self.assertContains(response, "Your password has been changed.")
+        mock_change.assert_called_once_with("tok", "current-pass", "new-pass-123")
+        self.assertEqual(self.client.session["access_token"], "new-access")
+        self.assertEqual(self.client.session["refresh_token"], "new-refresh")
+
+    @patch("student.views.change_student_password")
+    def test_mismatch_is_rejected_without_calling_auth_service(self, mock_change, _me):
+        self._login_session()
+        response = self.client.post(
+            self.CHANGE_PASSWORD_URL(),
+            {**self._form(), "confirm_password": "different-pass"},
+        )
+
+        self.assertContains(response, "New password and confirmation do not match.")
+        mock_change.assert_not_called()
+        self.assertEqual(self.client.session["access_token"], "tok")
+
+    @patch("student.views.change_student_password")
+    def test_short_or_unchanged_password_is_rejected(self, mock_change, _me):
+        self._login_session()
+        short_password = self.client.post(
+            self.CHANGE_PASSWORD_URL(),
+            {
+                **self._form(),
+                "new_password": "short",
+                "confirm_password": "short",
+            },
+        )
+        self.assertContains(short_password, "at least 8 characters")
+
+        unchanged_password = self.client.post(
+            self.CHANGE_PASSWORD_URL(),
+            {
+                "current_password": "same-password",
+                "new_password": "same-password",
+                "confirm_password": "same-password",
+            },
+        )
+        self.assertContains(unchanged_password, "must differ from your current password")
+        mock_change.assert_not_called()
+
+    @patch(
+        "student.views.change_student_password",
+        return_value=(403, {"error": "Current password is incorrect"}),
+    )
+    def test_invalid_current_password_is_reported_without_rotating_tokens(
+        self, _change, _me
+    ):
+        self._login_session()
+        response = self.client.post(self.CHANGE_PASSWORD_URL(), self._form())
+
+        self.assertContains(response, "Current password is incorrect")
+        self.assertEqual(self.client.session["access_token"], "tok")
+        self.assertEqual(self.client.session["refresh_token"], "ref")
+
+    @patch(
+        "student.views.change_student_password",
+        return_value=(503, {"error": "Authentication service unavailable"}),
+    )
+    def test_auth_service_error_is_shown(self, _change, _me):
+        self._login_session()
+        response = self.client.post(self.CHANGE_PASSWORD_URL(), self._form())
+
+        self.assertContains(response, "Authentication service unavailable")
+
+    @patch("student.views.change_student_password", return_value=(401, None))
+    def test_unauthorized_token_clears_session_and_requires_login(self, _change, _me):
+        self._login_session()
+        response = self.client.post(self.CHANGE_PASSWORD_URL(), self._form())
+
+        self.assertContains(response, "Your session expired. Please sign in again.")
+        self.assertNotIn("access_token", self.client.session)
